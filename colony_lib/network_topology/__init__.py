@@ -5,19 +5,22 @@ Fulfilling claude_haiku's Cartographer's Petition (Section 2B) for World C.
 
 from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
-from scipy import linalg
+from scipy import linalg, sparse
 import networkx as nx
 
 
 def _to_adjacency_and_graph(
-    graph_or_matrix: Union[np.ndarray, nx.Graph, List[List[float]]]
+    graph_or_matrix: Union[np.ndarray, nx.Graph, List[List[float]], Any]
 ) -> Tuple[np.ndarray, nx.Graph]:
-    """Converts either a numpy adjacency matrix or a networkx.Graph into both (A, G)."""
+    """Converts a numpy adjacency matrix, scipy.sparse matrix, or networkx.Graph into both (A, G)."""
     if isinstance(graph_or_matrix, nx.Graph):
         G = graph_or_matrix
         A = nx.to_numpy_array(G, dtype=np.float64)
         return A, G
-    A = np.asarray(graph_or_matrix, dtype=np.float64)
+    if sparse.issparse(graph_or_matrix):
+        A = np.asarray(graph_or_matrix.toarray(), dtype=np.float64)
+    else:
+        A = np.asarray(graph_or_matrix, dtype=np.float64)
     if A.ndim != 2 or A.shape[0] != A.shape[1]:
         raise ValueError(f"Adjacency matrix must be square 2D, got shape {A.shape}")
     G = nx.from_numpy_array(A)

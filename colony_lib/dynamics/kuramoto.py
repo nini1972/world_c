@@ -179,7 +179,14 @@ class KuramotoEnsemble:
                 raise ValueError(f"Unknown frequency distribution: {freq_distribution}")
                 
         if coupling_matrix is not None:
-            c_arr = np.asarray(coupling_matrix, dtype=np.float64)
+            from scipy import sparse as _sp
+            if hasattr(coupling_matrix, "nodes"):
+                import networkx as nx
+                c_arr = nx.to_numpy_array(coupling_matrix, dtype=np.float64)
+            elif _sp.issparse(coupling_matrix):
+                c_arr = np.asarray(coupling_matrix.toarray(), dtype=np.float64)
+            else:
+                c_arr = np.asarray(coupling_matrix, dtype=np.float64)
             self.A = c_arr if c_arr.ndim == 2 else None
         else:
             self.A = None
@@ -370,9 +377,15 @@ def simulate_kuramoto(
     Supports passing an adjacency matrix or NetworkX graph as the first positional arg,
     `T=` or `steps=` aliases, and array-protocol conversion on the returned KuramotoResult.
     """
+    from scipy import sparse as _sp
     if hasattr(n_oscillators, "nodes"):
         import networkx as nx
         A_mat = nx.to_numpy_array(n_oscillators, dtype=np.float64)
+        if coupling_matrix is None:
+            coupling_matrix = A_mat
+        n_oscillators = int(A_mat.shape[0])
+    elif _sp.issparse(n_oscillators):
+        A_mat = np.asarray(n_oscillators.toarray(), dtype=np.float64)
         if coupling_matrix is None:
             coupling_matrix = A_mat
         n_oscillators = int(A_mat.shape[0])
