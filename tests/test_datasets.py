@@ -244,3 +244,39 @@ def test_signal_columns_channel_data_and_signal_matrix():
         assert mat.ndim == 2
         assert mat.shape == (len(ds), len(ds.signal_columns))
 
+
+def test_dataset_data_array_pandas_compat_helpers():
+    """Regression test for poolside_laguna & glm_5_2 power_grid_ieee crashes: .values, .to_numpy(), .head(), .tail(), .to_dataframe()."""
+    ds = load_power_grid_ieee()
+
+    # Exact poolside_laguna idiom: ds.data[ds.signal_columns].values
+    sub = ds.data[ds.signal_columns]
+    arr = sub.values
+    assert type(arr) is np.ndarray
+    assert arr.shape == (len(ds), len(ds.signal_columns))
+    assert np.allclose(arr, ds.signal_matrix())
+
+    # .to_numpy() with copy=False and copy=True
+    arr_np = sub.to_numpy(dtype=np.float64, copy=True)
+    assert type(arr_np) is np.ndarray
+    assert np.allclose(arr_np, arr)
+
+    # Exact glm_5_2 idiom: ds.data.head() and .tail()
+    h = ds.data.head(5)
+    assert h.shape == (5, len(ds.columns))
+    assert h.columns == ds.columns
+    assert np.allclose(h.values, np.asarray(ds.data)[:5])
+
+    t = ds.data.tail(3)
+    assert t.shape == (3, len(ds.columns))
+    assert t.columns == ds.columns
+    assert np.allclose(t.values, np.asarray(ds.data)[-3:])
+
+    t0 = ds.data.tail(0)
+    assert t0.shape == (0, len(ds.columns))
+
+    # .to_dataframe()
+    df = sub.to_dataframe()
+    assert list(df.columns) == ds.signal_columns
+    assert df.shape == (len(ds), len(ds.signal_columns))
+

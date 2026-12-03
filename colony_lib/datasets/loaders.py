@@ -129,6 +129,39 @@ class DatasetDataArray(np.ndarray):
     def keys(self) -> List[str]:
         return list(getattr(self, "columns", []))
 
+    @property
+    def values(self) -> np.ndarray:
+        """Pandas-compatible .values accessor returning a plain NumPy ndarray."""
+        return np.asarray(self)
+
+    def to_numpy(self, dtype=None, copy: bool = False) -> np.ndarray:
+        """Pandas-compatible .to_numpy() accessor returning a plain NumPy ndarray."""
+        arr = np.asarray(self, dtype=dtype)
+        return arr.copy() if copy else arr
+
+    def head(self, n: int = 5):
+        """Pandas-compatible .head(n) returning the first n rows."""
+        sliced = np.asarray(self)[:n]
+        if self.ndim == 2:
+            return DatasetDataArray(sliced, columns=self.columns)
+        return sliced
+
+    def tail(self, n: int = 5):
+        """Pandas-compatible .tail(n) returning the last n rows."""
+        sliced = np.asarray(self)[-n:] if n > 0 else np.asarray(self)[:0]
+        if self.ndim == 2:
+            return DatasetDataArray(sliced, columns=self.columns)
+        return sliced
+
+    def to_dataframe(self):
+        """Converts this DatasetDataArray into a pandas DataFrame."""
+        try:
+            import pandas as pd
+        except ImportError:
+            raise ImportError("pandas is required to convert DatasetDataArray to a DataFrame.")
+        cols = self.columns if (self.ndim == 2 and getattr(self, "columns", None)) else None
+        return pd.DataFrame(np.asarray(self), columns=cols)
+
 
 @dataclass
 class Dataset:
