@@ -54,3 +54,21 @@ print("Simulation completed.")
     queried = dispatcher.get_result(job_id)
     assert queried is not None
     assert queried.status == JobStatus.COMPLETED
+
+
+def test_job_spec_timeout_default_and_cap():
+    default_spec = JobSpec(title="Default Timeout")
+    assert default_spec.timeout_seconds == 1800
+
+    capped = JobSpec(title="Too Long", timeout_seconds=3600)
+    assert capped.timeout_seconds == 1800
+
+    capped_from_dict = JobSpec.from_dict({"title": "Dict Cap", "timeout_seconds": 9999})
+    assert capped_from_dict.timeout_seconds == 1800
+
+    for invalid in ("bad", None, 0, -5):
+        s = JobSpec(title="Invalid Timeout", timeout_seconds=invalid)
+        assert s.timeout_seconds == 1800
+
+    short = JobSpec(title="Short Timeout", timeout_seconds=30)
+    assert short.timeout_seconds == 30

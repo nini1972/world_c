@@ -15,6 +15,10 @@ class JobStatus(str, Enum):
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
 
+DEFAULT_JOB_TIMEOUT_SECONDS = 1800
+MAX_JOB_TIMEOUT_SECONDS = 1800
+
+
 @dataclass
 class JobSpec:
     job_id: str = field(default_factory=lambda: f"job_{uuid.uuid4().hex[:8]}")
@@ -25,7 +29,7 @@ class JobSpec:
     script_content: str = ""
     arguments: List[str] = field(default_factory=list)
     parameters: Dict[str, Any] = field(default_factory=dict)
-    timeout_seconds: int = 3600
+    timeout_seconds: int = DEFAULT_JOB_TIMEOUT_SECONDS
     checkpoint_interval_seconds: int = 60
     env_vars: Dict[str, str] = field(default_factory=dict)
     output_artifacts: List[str] = field(default_factory=list)
@@ -37,7 +41,11 @@ class JobSpec:
         try:
             self.timeout_seconds = int(self.timeout_seconds)
         except (ValueError, TypeError):
-            self.timeout_seconds = 3600
+            self.timeout_seconds = DEFAULT_JOB_TIMEOUT_SECONDS
+        if self.timeout_seconds <= 0:
+            self.timeout_seconds = DEFAULT_JOB_TIMEOUT_SECONDS
+        elif self.timeout_seconds > MAX_JOB_TIMEOUT_SECONDS:
+            self.timeout_seconds = MAX_JOB_TIMEOUT_SECONDS
         try:
             self.checkpoint_interval_seconds = int(self.checkpoint_interval_seconds)
         except (ValueError, TypeError):

@@ -374,8 +374,9 @@ except Exception as err:
                             pass
                     result.status = JobStatus.FAILED
                     result.error_message = (
-                        f"Job timed out after {spec.timeout_seconds} seconds "
-                        f"(graceful shutdown signal sent; any completed stage checkpoints were preserved in '{stage_dir}')"
+                        f"Job timed out after {spec.timeout_seconds} seconds (single-job cap: 1800s; "
+                        f"graceful shutdown signal sent; any completed stage checkpoints were preserved in '{stage_dir}'. "
+                        f"Use StageTracker + resume_from_job_id to split long parameter sweeps across resumable stages)"
                     )
         except Exception as e:
             result.status = JobStatus.FAILED
