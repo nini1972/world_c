@@ -84,7 +84,7 @@ def main():
         "per_device_train_batch_size": 1,
         "gradient_accumulation_steps": 8,
         "learning_rate": 5e-5,
-        "num_train_epochs": 2,
+        "num_train_epochs": 1,
         "lr_scheduler_type": "cosine",
         "logging_steps": 5,
         "bf16": torch.cuda.is_bf16_supported(),
