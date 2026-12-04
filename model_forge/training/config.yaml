@@ -67,6 +67,23 @@ worker_v3_14b:
   lora_r: 32
   lora_alpha: 64
 
+worker_v4_14b:
+  base_model: "Qwen/Qwen3-14B"
+  output_dir: "./checkpoints/invariant_mind_worker_v4_14b"
+  max_seq_length: 8192
+  learning_rate: 5.0e-5
+  num_train_epochs: 2
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8
+  optim: "paged_adamw_8bit"
+  warmup_ratio: 0.05
+  lr_scheduler_type: "cosine"
+  weight_decay: 0.01
+  logging_steps: 10
+  save_strategy: "epoch"
+  lora_r: 32
+  lora_alpha: 64
+
 # LoRA / PEFT Parameters
 peft:
   r: 64
@@ -94,5 +111,7 @@ quantization:
 datasets:
   sft_dataset: "data/colony_training_set_v2_full.jsonl"
   sft_v3_dataset: "data/colony_training_set_v3_toolcall.jsonl"
+  sft_v4_dataset: "data/colony_training_set_v4.jsonl"
   dpo_dataset: "data/colony_dpo_pairs_v1.jsonl"
+  dpo_v2_dataset: "data/colony_dpo_pairs_v2.jsonl"
   eval_split_ratio: 0.05

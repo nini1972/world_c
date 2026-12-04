@@ -126,9 +126,9 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Train InvariantMind via QLoRA")
     parser.add_argument(
         "--tier",
-        choices=["oracle", "worker", "worker_v3_7b", "worker_v3_14b"],
+        choices=["oracle", "worker", "worker_v3_7b", "worker_v3_14b", "worker_v4_14b"],
         default="oracle",
-        help="Choose model tier: oracle (14B), worker (7B v1/v2), worker_v3_7b, or worker_v3_14b",
+        help="Choose model tier: oracle (14B), worker (7B v1/v2), worker_v3_7b, worker_v3_14b, or worker_v4_14b",
     )
     parser.add_argument("--config", default="config.yaml", help="Path to config.yaml")
     parser.add_argument("--data_path", default=None, help="Path to SFT jsonl dataset")
@@ -266,6 +266,9 @@ def main():
     elif args.tier == "worker":
         model_cfg = cfg["worker_model"]
         default_ds = cfg["datasets"]["sft_dataset"]
+    elif args.tier.startswith("worker_v4"):
+        model_cfg = cfg[args.tier]
+        default_ds = cfg["datasets"].get("sft_v4_dataset", cfg["datasets"]["sft_v3_dataset"])
     else:
         model_cfg = cfg[args.tier]
         default_ds = cfg["datasets"].get("sft_v3_dataset", cfg["datasets"]["sft_dataset"])
@@ -274,7 +277,7 @@ def main():
     output_dir = args.output_dir or model_cfg["output_dir"]
     data_path = args.data_path or os.path.join(os.path.dirname(__file__), "..", "..", default_ds)
     max_seq_len = int(model_cfg["max_seq_length"])
-    is_v3_tier = args.tier.startswith("worker_v3")
+    is_v3_tier = args.tier.startswith(("worker_v3", "worker_v4"))
 
     print("=" * 60)
     print(f"🚀 Launching InvariantMind Training ({args.tier.upper()} Tier)")
