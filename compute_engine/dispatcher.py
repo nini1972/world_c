@@ -392,6 +392,22 @@ except Exception as err:
         if os.path.exists(log_err_path):
             with open(log_err_path, "r", encoding="utf-8", errors="replace") as f:
                 result.stderr_tail = f.read()[-2000:]
+
+        if (
+            result.status == JobStatus.FAILED
+            and not result.error_message
+            and result.stderr_tail
+            and any(
+                marker in result.stderr_tail
+                for marker in ("_ForkingPickler", "PicklingError", "Can't pickle")
+            )
+        ):
+            result.error_message = (
+                "Multiprocessing pickling failure: functions defined inside exec()-loaded scripts "
+                "cannot be pickled by multiprocessing.Pool. Avoid multiprocessing.Pool in exec()-run "
+                "World C wrappers — instead execute the script directly as entrypoint, or use "
+                "vectorized NumPy, Numba @njit(parallel=True) + prange, or ThreadPoolExecutor."
+            )
                 
         # Scan for generated artifacts
         artifacts = []

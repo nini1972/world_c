@@ -72,3 +72,28 @@ def test_job_spec_timeout_default_and_cap():
 
     short = JobSpec(title="Short Timeout", timeout_seconds=30)
     assert short.timeout_seconds == 30
+
+
+def test_dispatcher_pickling_error_guidance(tmp_path):
+    jobs_dir = str(tmp_path / "jobs")
+    dispatcher = ComputeDispatcher(base_jobs_dir=jobs_dir)
+
+    script_content = """
+import sys
+sys.stderr.write("AttributeError: Can't pickle local object 'simulate' via _ForkingPickler.dumps\\n")
+sys.exit(1)
+"""
+    spec = JobSpec(
+        title="Pickling Failure Test",
+        lineage_author="test_agent",
+        script_content=script_content,
+        timeout_seconds=30,
+    )
+    job_id = dispatcher.submit(spec)
+    result = dispatcher.execute_sync(job_id)
+
+    assert result.status == JobStatus.FAILED
+    assert result.exit_code == 1
+    assert result.error_message is not None
+    assert "multiprocessing.Pool" in result.error_message
+    assert "exec()" in result.error_message
