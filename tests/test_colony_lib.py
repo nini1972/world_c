@@ -416,5 +416,70 @@ def test_complex_json_serialization_and_ndarray_continuation():
     assert len(stab) == 4
 
 
+def test_ieee14_canonical_topology():
+    from colony_lib.network_topology import (
+        ieee14_topology,
+        generate_topology,
+        laplacian_spectrum,
+    )
+
+    A, meta = ieee14_topology(return_metadata=True)
+    assert A.shape == (14, 14)
+    assert np.allclose(A, A.T)
+    assert np.allclose(np.diag(A), 0.0)
+    assert int(A.sum() // 2) == 20
+    assert meta["n_edges"] == 20
+
+    evals, _ = laplacian_spectrum(A)
+    assert np.isclose(evals[0], 0.0, atol=1e-12)
+    assert np.isclose(evals[1], 0.458418, atol=1e-5)
+    assert np.isclose(evals[2], 0.589748, atol=1e-5)
+    assert np.isclose(evals[1] / evals[2], 0.777311, atol=1e-5)
+    assert np.isclose(evals[-1], 6.483210, atol=1e-5)
+    assert np.isclose(evals.sum(), 40.0, atol=1e-10)
+
+    assert np.array_equal(generate_topology("ieee14"), A)
+    assert generate_topology("ieee-14", return_graph=True).number_of_edges() == 20
+
+
+def test_eeg_10_20_canonical_topology():
+    from colony_lib.network_topology import (
+        eeg_10_20_coordinates,
+        eeg_10_20_topology,
+        generate_topology,
+        laplacian_spectrum,
+        spectral_gap,
+    )
+
+    coords = eeg_10_20_coordinates()
+    assert len(coords) == 14
+    for v in coords.values():
+        assert np.isclose(np.linalg.norm(v), 1.0, atol=1e-12)
+    assert np.isclose(coords["AF3"][0], -coords["AF4"][0], atol=1e-12)
+    assert np.allclose(coords["AF3"][1:], coords["AF4"][1:], atol=1e-12)
+
+    A, meta = eeg_10_20_topology(return_metadata=True)
+    assert A.shape == (14, 14)
+    assert np.allclose(A, A.T)
+    assert np.allclose(np.diag(A), 0.0)
+    assert meta["n_edges"] == 22
+    evals, _ = laplacian_spectrum(A)
+    assert evals[1] > 0.3
+    assert np.isclose(evals[1], 0.325246, atol=1e-4)
+
+    A_front, meta_front = eeg_10_20_topology(
+        channels=["AF3", "F3", "F4", "AF4"], return_metadata=True
+    )
+    assert meta_front["n_edges"] == 3
+    assert np.isclose(spectral_gap(A_front), 2.0 - np.sqrt(2.0), atol=1e-5)
+
+    A_w = eeg_10_20_topology(weighted=True)
+    assert np.allclose(A_w, A_w.T)
+    assert np.array_equal(A_w > 0, A > 0)
+    assert np.all((A_w >= 0.0) & (A_w <= 1.0))
+
+    assert np.array_equal(generate_topology("eeg-10-20"), A)
+
+
 
 

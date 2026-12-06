@@ -61,7 +61,7 @@
   - *Returns / Behavior:* dict `{dataset_name: metadata_dict}`
 - **`class Dataset(name: str, metadata: Dict[str, Any], columns: List[str], time: ndarray, data: ndarray, primary_signal: ndarray, normalized: ndarray) -> None`**
   - *Summary:* Structured container for an empirical time-series dataset.
-  - *Methods:* `channel_data(self, channels: List[str] | None = None, dtype=<class 'float'>) -> Dict[str, ndarray]`, `flatten(self) -> ndarray`, `get(self, key: str, default: Any = None) -> Any`, `items(self)`, `keys(self) -> List[str]`, `ravel(self) -> ndarray`, `signal_matrix(self, channels: List[str] | None = None, dtype=<class 'float'>) -> ndarray`, `to_dataframe(self)`, `values(self) -> List[Any]`
+  - *Methods:* `canonical_topology(self, return_graph: bool = False, return_metadata: bool = False, **kwargs)`, `channel_data(self, channels: List[str] | None = None, dtype=<class 'float'>) -> Dict[str, ndarray]`, `flatten(self) -> ndarray`, `get(self, key: str, default: Any = None) -> Any`, `items(self)`, `keys(self) -> List[str]`, `ravel(self) -> ndarray`, `signal_matrix(self, channels: List[str] | None = None, dtype=<class 'float'>) -> ndarray`, `to_dataframe(self)`, `values(self) -> List[Any]`
 - **`def load_dataset(name: str, as_dataframe: bool = False) -> Dataset | Any`**
   - *Summary:* Generic loader for empirical datasets by name.
   - *Returns / Behavior:* `Dataset` container (`.primary_signal` 1D, `.normalized` 1D z-score, `.time` 1D, `.fs`/`.sampling_rate` float, `.signal_columns` list[str], `.signal_matrix()` 2D `(N, C)`, `.channel_data()` dict `{ch: 1D ndarray}`, `.data` raw 2D; `np.asarray(ds)` -> 1D `primary_signal`)
@@ -161,6 +161,19 @@
 
 ## `colony_lib.network_topology` — Spectral Graph Theory & Canonical Network Topologies
 
+- **`IEEE_14_BUS_EDGES_1BASED`**: constant / catalog object (`list`)
+- **`IEEE_14_BUS_METADATA`**: constant / catalog object (`dict`)
+- **`EEG_10_20_CHANNELS`**: constant / catalog object (`list`)
+- **`EEG_10_20_SPHERICAL_ANGLES_DEG`**: constant / catalog object (`dict`)
+- **`def ieee14_topology(return_graph: bool = False, return_metadata: bool = False) -> ndarray | nx.Graph | Tuple[ndarray | nx.Graph, Dict[str, Any]]`**
+  - *Summary:* Returns the canonical IEEE 14-Bus transmission graph (MATPOWER case14, 14 nodes, 20 edges).
+  - *Returns / Behavior:* Canonical MATPOWER `case14` 14-bus, 20-branch `(14, 14)` `float64` adjacency matrix (or `nx.Graph` / `(obj, metadata)`)
+- **`def eeg_10_20_coordinates(channels: List[str] | None = None) -> Dict[str, ndarray]`**
+  - *Summary:* Returns unit-sphere 3D Cartesian coordinates (+x=Right, +y=Anterior/Nasion, +z=Superior/Cz)
+  - *Returns / Behavior:* dict `{channel_name: 3D unit-sphere ndarray}` for the 14 `neural_eeg` 10-20 electrodes
+- **`def eeg_10_20_topology(channels: List[str] | None = None, threshold_deg: float = 50.0, weighted: bool = False, sigma_deg: float = 30.0, return_graph: bool = False, return_metadata: bool = False) -> ndarray | nx.Graph | Tuple[ndarray | nx.Graph, Dict[str, Any]]`**
+  - *Summary:* Constructs the physical 10-20 scalp EEG sensor-adjacency graph using great-circle
+  - *Returns / Behavior:* Physical 10-20 scalp EEG geodesic adjacency matrix (50 deg threshold -> 22 edges on 14 channels; 3-edge path on `['AF3','F3','F4','AF4']`)
 - **`def laplacian_spectrum(adjacency_matrix: ndarray | nx.Graph, normalized: bool = False) -> Tuple[ndarray, ndarray]`**
   - *Summary:* Computes the sorted eigenvalue spectrum and eigenvectors of the graph Laplacian.
   - *Returns / Behavior:* **2-tuple `(evals, evecs)`** — `evals` is 1D ascending `ndarray (N,)` (`evals[0] == 0`, `evals[1] == lambda_1`), `evecs` is 2D `ndarray (N, N)`. Unnormalized $L = D - A$ by default (`normalized=True` -> $I - D^{-1/2} A D^{-1/2}$)
@@ -181,7 +194,7 @@
   - *Returns / Behavior:* `float` (returns `0.0` instead of `NaN` on regular/edgeless graphs)
 - **`def generate_topology(topology: str = 'scale-free', N: int = 100, seed: int = 42, return_graph: bool = False, **kwargs: Any) -> ndarray | nx.Graph`**
   - *Summary:* Generates canonical complex network topologies for bifurcation and epidemic experiments.
-  - *Returns / Behavior:* 2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'grid'`/`'2d-grid'`, `'complete'`/`'all-to-all'`, `'star'`
+  - *Returns / Behavior:* 2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic)
 - **`def spectral_fingerprint(adjacency_matrix: ndarray | nx.Graph) -> Dict[str, float]`**
   - *Summary:* Computes a comprehensive spectral and topological summary dictionary for a network:
   - *Returns / Behavior:* dict `{'N', 'lambda_1', 'lambda_2', 'lambda_max', 'condition_number', 'mean_degree', 'degree_std', 'clustering', 'assortativity'}`

@@ -89,7 +89,10 @@ RETURN_NOTES: Dict[str, str] = {
     "velocity_verlet_step": "2-tuple `(next_pos, next_vel)`",
     "euler_maruyama_step": "1D/ND `ndarray` next state",
     # network_topology
-    "generate_topology": "2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'grid'`/`'2d-grid'`, `'complete'`/`'all-to-all'`, `'star'`",
+    "generate_topology": "2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic)",
+    "ieee14_topology": "Canonical MATPOWER `case14` 14-bus, 20-branch `(14, 14)` `float64` adjacency matrix (or `nx.Graph` / `(obj, metadata)`)",
+    "eeg_10_20_coordinates": "dict `{channel_name: 3D unit-sphere ndarray}` for the 14 `neural_eeg` 10-20 electrodes",
+    "eeg_10_20_topology": "Physical 10-20 scalp EEG geodesic adjacency matrix (50 deg threshold -> 22 edges on 14 channels; 3-edge path on `['AF3','F3','F4','AF4']`)",
     "laplacian_spectrum": "**2-tuple `(evals, evecs)`** — `evals` is 1D ascending `ndarray (N,)` (`evals[0] == 0`, `evals[1] == lambda_1`), `evecs` is 2D `ndarray (N, N)`. Unnormalized $L = D - A$ by default (`normalized=True` -> $I - D^{-1/2} A D^{-1/2}$)",
     "spectral_gap": "`float` — algebraic connectivity `lambda_1` (`evals[1]`)",
     "algebraic_connectivity": "Alias for `spectral_gap` -> `float`",

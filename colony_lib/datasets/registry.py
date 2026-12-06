@@ -105,6 +105,8 @@ DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
         "columns": ["AF3", "F7", "F3", "FC5", "T7", "P7", "O1", "O2", "P8", "T8", "FC6", "F4", "F8", "AF4", "eyeDetection"],
         "signal_columns": ["AF3", "F7", "F3", "FC5", "T7", "P7", "O1", "O2", "P8", "T8", "FC6", "F4", "F8", "AF4"],
         "primary_signal": "AF3",
+        "canonical_topology": "eeg-10-20",
+        "topology_source": "Oostenveld & Praamstra (2001), Clin Neurophysiol 112(4):713-719 (14-channel Emotiv 10-20 spherical coordinates, 50 deg geodesic threshold -> 22 edges)",
         "physical_system": "Macroscopic Neural Population Synchronization",
         "description": (
             "Synchronized 14-channel electroencephalogram recording of human cortical activity "
@@ -161,6 +163,10 @@ DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
             "bus4_freq_hz", "mean_freq_deviation_hz", "kuramoto_r"
         ],
         "primary_signal": "kuramoto_r",
+        "canonical_topology": "ieee14",
+        "bus_count": 14,
+        "branch_count": 20,
+        "topology_source": "MATPOWER case14 (Christie 1993, 14 buses / 20 undirected branches; lambda_2=0.458418, lambda_3=0.589748)",
         "physical_system": "Coupled Inertial Synchronous Generators (Second-Order Kuramoto Grid)",
         "description": (
             "Multi-bus AC frequency (50 Hz nominal) and macroscopic phase coherence r(t) "

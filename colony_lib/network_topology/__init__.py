@@ -4,9 +4,55 @@ Fulfilling claude_haiku's Cartographer's Petition (Section 2B) for World C.
 """
 
 from typing import Any, Dict, List, Optional, Tuple, Union
+import math
 import numpy as np
 from scipy import linalg, sparse
 import networkx as nx
+
+
+# Canonical MATPOWER case14 / IEEE 14-Bus transmission topology (Christie 1993).
+# 14 buses, 20 undirected branches (lambda_2=0.458418, lambda_3=0.589748, mode_ratio=0.777311).
+IEEE_14_BUS_EDGES_1BASED: List[Tuple[int, int]] = [
+    (1, 2), (1, 5), (2, 3), (2, 4), (2, 5), (3, 4), (4, 5), (4, 7), (4, 9), (5, 6),
+    (6, 11), (6, 12), (6, 13), (7, 8), (7, 9), (9, 10), (9, 14), (10, 11), (12, 13), (13, 14),
+]
+
+IEEE_14_BUS_METADATA: Dict[str, Any] = {
+    "name": "ieee14",
+    "source": "MATPOWER case14 (Christie 1993, IEEE 14-Bus Test Case)",
+    "n_nodes": 14,
+    "n_edges": 20,
+    "edges_1based": list(IEEE_14_BUS_EDGES_1BASED),
+    "notes": (
+        "Canonical 20-branch MATPOWER case14 topology (lambda_2=0.458418, lambda_3=0.589748, "
+        "mode_ratio=0.777311, sum(lambda)=40). Reconciles hand-transcribed 21/22-edge variants."
+    ),
+}
+
+# Canonical 14-channel Emotiv EPOC scalp EEG montage in neural_eeg.signal_columns order.
+EEG_10_20_CHANNELS: List[str] = [
+    "AF3", "F7", "F3", "FC5", "T7", "P7", "O1", "O2", "P8", "T8", "FC6", "F4", "F8", "AF4"
+]
+
+# International 10-20 / 10-10 spherical angles (colatitude from Cz vertex in deg, azimuth from +Y nasion in deg;
+# negative = left hemisphere, positive = right hemisphere) from Oostenveld & Praamstra (2001),
+# Clin Neurophysiol 112(4):713-719.
+EEG_10_20_SPHERICAL_ANGLES_DEG: Dict[str, Tuple[float, float]] = {
+    "AF3": (73.5, -25.0),
+    "F7":  (90.0, -54.0),
+    "F3":  (60.0, -39.0),
+    "FC5": (72.0, -69.0),
+    "T7":  (90.0, -90.0),
+    "P7":  (90.0, -126.0),
+    "O1":  (90.0, -162.0),
+    "O2":  (90.0, +162.0),
+    "P8":  (90.0, +126.0),
+    "T8":  (90.0, +90.0),
+    "FC6": (72.0, +69.0),
+    "F4":  (60.0, +39.0),
+    "F8":  (90.0, +54.0),
+    "AF4": (73.5, +25.0),
+}
 
 
 def _to_adjacency_and_graph(
@@ -160,6 +206,128 @@ def assortativity(adjacency_matrix: Union[np.ndarray, nx.Graph]) -> float:
         return 0.0
 
 
+def ieee14_topology(
+    return_graph: bool = False,
+    return_metadata: bool = False,
+) -> Union[np.ndarray, nx.Graph, Tuple[Union[np.ndarray, nx.Graph], Dict[str, Any]]]:
+    """
+    Returns the canonical IEEE 14-Bus transmission graph (MATPOWER case14, 14 nodes, 20 edges).
+    """
+    n_nodes = 14
+    A = np.zeros((n_nodes, n_nodes), dtype=np.float64)
+    for u, v in IEEE_14_BUS_EDGES_1BASED:
+        A[u - 1, v - 1] = 1.0
+        A[v - 1, u - 1] = 1.0
+
+    if return_graph:
+        G = nx.Graph()
+        for idx in range(n_nodes):
+            G.add_node(idx, bus=idx + 1)
+        for u, v in IEEE_14_BUS_EDGES_1BASED:
+            G.add_edge(u - 1, v - 1)
+        obj: Union[np.ndarray, nx.Graph] = G
+    else:
+        obj = A
+
+    if return_metadata:
+        evals, _ = laplacian_spectrum(A)
+        meta = {
+            **IEEE_14_BUS_METADATA,
+            "lambda_2": float(evals[1]),
+            "lambda_3": float(evals[2]),
+            "mode_ratio": float(evals[1] / evals[2]),
+            "lambda_max": float(evals[-1]),
+        }
+        return obj, meta
+    return obj
+
+
+def eeg_10_20_coordinates(channels: Optional[List[str]] = None) -> Dict[str, np.ndarray]:
+    """
+    Returns unit-sphere 3D Cartesian coordinates (+x=Right, +y=Anterior/Nasion, +z=Superior/Cz)
+    for the requested 10-20 EEG channels (defaults to the 14 neural_eeg channels).
+    """
+    ch_req = list(channels) if channels is not None else list(EEG_10_20_CHANNELS)
+    lookup = {k.upper(): k for k in EEG_10_20_SPHERICAL_ANGLES_DEG}
+    coords: Dict[str, np.ndarray] = {}
+    for ch in ch_req:
+        key = lookup.get(str(ch).strip().upper())
+        if key is None:
+            raise KeyError(
+                f"Unknown EEG 10-20 channel '{ch}'. Available channels: {EEG_10_20_CHANNELS}"
+            )
+        theta_deg, az_deg = EEG_10_20_SPHERICAL_ANGLES_DEG[key]
+        th = math.radians(theta_deg)
+        az = math.radians(az_deg)
+        coords[key] = np.array(
+            [math.sin(th) * math.sin(az), math.sin(th) * math.cos(az), math.cos(th)],
+            dtype=np.float64,
+        )
+    return coords
+
+
+def eeg_10_20_topology(
+    channels: Optional[List[str]] = None,
+    threshold_deg: float = 50.0,
+    weighted: bool = False,
+    sigma_deg: float = 30.0,
+    return_graph: bool = False,
+    return_metadata: bool = False,
+) -> Union[np.ndarray, nx.Graph, Tuple[Union[np.ndarray, nx.Graph], Dict[str, Any]]]:
+    """
+    Constructs the physical 10-20 scalp EEG sensor-adjacency graph using great-circle
+    geodesic angles on the unit head sphere (Oostenveld & Praamstra 2001).
+    """
+    coords = eeg_10_20_coordinates(channels)
+    ch_list = list(coords.keys())
+    n_nodes = len(ch_list)
+    D_deg = np.zeros((n_nodes, n_nodes), dtype=np.float64)
+    A = np.zeros((n_nodes, n_nodes), dtype=np.float64)
+
+    for i in range(n_nodes):
+        for j in range(i + 1, n_nodes):
+            dot = float(np.clip(np.dot(coords[ch_list[i]], coords[ch_list[j]]), -1.0, 1.0))
+            angle = math.degrees(math.acos(dot))
+            D_deg[i, j] = D_deg[j, i] = angle
+            if angle <= threshold_deg:
+                w = math.exp(-0.5 * (angle / sigma_deg) ** 2) if weighted else 1.0
+                A[i, j] = A[j, i] = w
+
+    if return_graph:
+        G = nx.Graph()
+        for i, ch in enumerate(ch_list):
+            G.add_node(i, label=ch, pos_3d=coords[ch].tolist())
+        for i in range(n_nodes):
+            for j in range(i + 1, n_nodes):
+                if A[i, j] > 0:
+                    G.add_edge(i, j, weight=float(A[i, j]), geodesic_deg=float(D_deg[i, j]))
+        obj: Union[np.ndarray, nx.Graph] = G
+    else:
+        obj = A
+
+    if return_metadata:
+        edges = [
+            (ch_list[i], ch_list[j])
+            for i in range(n_nodes)
+            for j in range(i + 1, n_nodes)
+            if A[i, j] > 0
+        ]
+        meta = {
+            "name": "eeg_10_20",
+            "source": "Oostenveld & Praamstra (2001), Clin Neurophysiol 112(4):713-719",
+            "channels": ch_list,
+            "threshold_deg": float(threshold_deg),
+            "weighted": bool(weighted),
+            "sigma_deg": float(sigma_deg) if weighted else None,
+            "n_nodes": n_nodes,
+            "n_edges": len(edges),
+            "edges": edges,
+            "geodesic_distance_deg": D_deg,
+        }
+        return obj, meta
+    return obj
+
+
 def generate_topology(
     topology: str = "scale-free",
     N: int = 100,
@@ -180,6 +348,8 @@ def generate_topology(
         - 'ring', 'cycle', 'lattice-1d' (params: k=2)
         - 'complete', 'all-to-all', 'fully-connected'
         - 'regular', 'k-regular' (params: k=4)
+        - 'ieee14', 'ieee-14', 'power-grid-ieee', 'case14'
+        - 'eeg-10-20', 'eeg1020', '10-20', 'neural-eeg', 'emotiv-14' (params: channels, threshold_deg=50.0, weighted=False, sigma_deg=30.0)
     N : int, default 100
         Number of nodes.
     seed : int, default 42
@@ -216,10 +386,24 @@ def generate_topology(
         if (N * k) % 2 == 1:
             k = max(2, k - 1)
         G = nx.random_regular_graph(k, N, seed=seed)
+    elif topo in ("ieee14", "ieee-14", "ieee-14-bus", "power-grid-ieee", "case14"):
+        return ieee14_topology(
+            return_graph=return_graph,
+            return_metadata=bool(kwargs.get("return_metadata", False)),
+        )
+    elif topo in ("eeg-10-20", "eeg1020", "10-20", "neural-eeg", "emotiv-14"):
+        return eeg_10_20_topology(
+            channels=kwargs.get("channels"),
+            threshold_deg=float(kwargs.get("threshold_deg", 50.0)),
+            weighted=bool(kwargs.get("weighted", False)),
+            sigma_deg=float(kwargs.get("sigma_deg", 30.0)),
+            return_graph=return_graph,
+            return_metadata=bool(kwargs.get("return_metadata", False)),
+        )
     else:
         raise ValueError(
             f"Unknown topology '{topology}'. Supported: 'scale-free', 'erdos-renyi', "
-            f"'small-world', 'ring', 'complete', 'regular'."
+            f"'small-world', 'ring', 'complete', 'regular', 'ieee14', 'eeg-10-20'."
         )
 
     if return_graph:
@@ -256,6 +440,13 @@ def spectral_fingerprint(adjacency_matrix: Union[np.ndarray, nx.Graph]) -> Dict[
 
 
 __all__ = [
+    "IEEE_14_BUS_EDGES_1BASED",
+    "IEEE_14_BUS_METADATA",
+    "EEG_10_20_CHANNELS",
+    "EEG_10_20_SPHERICAL_ANGLES_DEG",
+    "ieee14_topology",
+    "eeg_10_20_coordinates",
+    "eeg_10_20_topology",
     "laplacian_spectrum",
     "spectral_gap",
     "algebraic_connectivity",

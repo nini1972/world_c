@@ -268,6 +268,19 @@ class Dataset:
             return np.asarray(self.primary_signal, dtype=dtype)[:, None]
         return np.column_stack([np.asarray(self[ch], dtype=dtype) for ch in cols])
 
+    def canonical_topology(self, return_graph: bool = False, return_metadata: bool = False, **kwargs):
+        """Returns the registered canonical physical network topology for this dataset."""
+        topo = self.metadata.get("canonical_topology") if isinstance(self.metadata, dict) else None
+        if not topo:
+            raise ValueError(f"Dataset '{self.name}' has no registered canonical network topology.")
+        from ..network_topology import generate_topology
+        return generate_topology(topo, return_graph=return_graph, return_metadata=return_metadata, **kwargs)
+
+    @property
+    def adjacency_matrix(self) -> np.ndarray:
+        """Returns the canonical (N, N) float64 adjacency matrix for datasets with registered physical topology."""
+        return self.canonical_topology(return_graph=False)
+
     def __len__(self) -> int:
         """Returns the number of time-series observations."""
         return len(self.primary_signal)

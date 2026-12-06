@@ -280,3 +280,22 @@ def test_dataset_data_array_pandas_compat_helpers():
     assert list(df.columns) == ds.signal_columns
     assert df.shape == (len(ds), len(ds.signal_columns))
 
+
+def test_dataset_canonical_topologies():
+    grid = load_power_grid_ieee()
+    A_grid = grid.adjacency_matrix
+    assert A_grid.shape == (14, 14)
+    assert int(A_grid.sum() // 2) == 20
+
+    eeg = load_neural_eeg()
+    A_eeg = eeg.adjacency_matrix
+    assert A_eeg.shape == (14, 14)
+    assert int(A_eeg.sum() // 2) == 22
+
+    A_front = eeg.canonical_topology(channels=["AF3", "F3", "F4", "AF4"])
+    assert A_front.shape == (4, 4)
+    assert int(A_front.sum() // 2) == 3
+
+    with pytest.raises(ValueError):
+        load_solar_sunspots().canonical_topology()
+
