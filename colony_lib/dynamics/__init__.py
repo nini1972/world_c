@@ -75,12 +75,15 @@ def lorenz(
     sigma: float = 10.0,
     rho: float = 28.0,
     beta: float = 8.0 / 3.0,
-    dt: float = 0.01,
+    dt: float = None,
     steps: int = None,
     n: int = None,
     T: int = None,
     transient: int = 1000,
-    x0=(1.0, 1.0, 1.0),
+    x0=None,
+    fs: float = None,
+    seed: int = None,
+    component=None,
     **kwargs
 ):
     """
@@ -92,10 +95,22 @@ def lorenz(
       1. Single-state derivative evaluation: lorenz(state, sigma=10.0, rho=28.0, beta=8/3) -> np.ndarray([dx, dy, dz])
       2. Unpacked 6-8 scalar positional args: x, y, z = lorenz(x0, y0, z0, sigma, rho, beta, dt, t_max) -> shape (3, N)
       3. RK4 trajectory integration: lorenz(rho=28.0, steps=10000, dt=0.01, transient=1000) -> (steps, 3) np.ndarray
+         Also accepts N=, fs=/sampling_rate= (sets dt = 1/fs when dt omitted), seed= (perturbs default x0),
+         and component='x'|'y'|'z'|0|1|2 (returns 1D scalar series of shape (steps,)).
     """
+    explicit_x0 = x0 is not None
+    if x0 is None:
+        x0 = (1.0, 1.0, 1.0)
+    if dt is None:
+        fs_val = fs if fs is not None else kwargs.get("sampling_rate")
+        dt = (1.0 / float(fs_val)) if (fs_val is not None and float(fs_val) > 0) else 0.01
+    else:
+        dt = float(dt)
+
     return_transposed = False
     if len(args) >= 6 and all(isinstance(a, (int, float, np.number)) for a in args[:6]):
         x0 = (float(args[0]), float(args[1]), float(args[2]))
+        explicit_x0 = True
         sigma = float(args[3])
         rho = float(args[4])
         beta = float(args[5])
@@ -119,11 +134,19 @@ def lorenz(
         if len(args) >= 6:
             steps = int(args[5])
 
-    if state is not None and hasattr(state, "__len__") and len(state) == 3 and steps is None and n is None and T is None and not return_transposed:
+    has_traj_len = (
+        steps is not None
+        or n is not None
+        or T is not None
+        or kwargs.get("N") is not None
+        or kwargs.get("t_max") is not None
+        or kwargs.get("tmax") is not None
+    )
+    if state is not None and hasattr(state, "__len__") and len(state) == 3 and not has_traj_len and not return_transposed:
         sx, sy, sz = float(state[0]), float(state[1]), float(state[2])
         return np.array([sigma * (sy - sx), sx * (rho - sz) - sy, sx * sy - beta * sz], dtype=np.float64)
 
-    if isinstance(state, (int, float, np.number)) and steps is None and n is None and T is None and not return_transposed:
+    if isinstance(state, (int, float, np.number)) and not has_traj_len and not return_transposed:
         rho = float(state)
 
     t_max_kw = kwargs.get("t_max") or kwargs.get("tmax")
@@ -133,7 +156,11 @@ def lorenz(
     total_steps = steps if steps is not None else (n if n is not None else (T if T is not None else kwargs.get("N", 10000)))
     total_steps = int(total_steps)
     burn = max(0, int(transient))
-    s = np.asarray(x0 if state is None or not hasattr(state, "__len__") else state, dtype=np.float64).copy()
+    has_explicit_state = state is not None and hasattr(state, "__len__")
+    s = np.asarray(x0 if not has_explicit_state else state, dtype=np.float64).copy()
+    if seed is not None and not explicit_x0 and not has_explicit_state:
+        rng = np.random.default_rng(int(seed))
+        s = s + rng.normal(0.0, 0.05, size=3)
 
     def _rhs(v):
         return np.array([sigma * (v[1] - v[0]), v[0] * (rho - v[2]) - v[1], v[0] * v[1] - beta * v[2]], dtype=np.float64)
@@ -153,10 +180,23 @@ def lorenz(
         k4 = _rhs(s + dt * k3)
         s = s + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
         traj[i] = s
+
+    comp = component
+    if comp is None and (kwargs.get("scalar") or kwargs.get("return_1d")):
+        comp = "x"
+    if comp is not None:
+        comp_map = {"x": 0, "y": 1, "z": 2, 0: 0, 1: 1, 2: 2}
+        key = comp.lower() if isinstance(comp, str) else int(comp)
+        if key not in comp_map:
+            raise ValueError(f"Invalid Lorenz component {comp!r}; expected 'x', 'y', 'z', or 0/1/2.")
+        return traj[:, comp_map[key]]
+
     return traj.T if return_transposed else traj
 
 
 simulate_lorenz = lorenz
+simulate_lorenz63 = lorenz
+lorenz63 = lorenz
 kuramoto_dynamics = simulate_kuramoto
 gray_scott_step = simulate_gray_scott
 
@@ -184,5 +224,7 @@ __all__ = [
     "coupled_logistic_map",
     "simulate_coupled_logistic_map",
     "lorenz",
+    "lorenz63",
     "simulate_lorenz",
+    "simulate_lorenz63",
 ]

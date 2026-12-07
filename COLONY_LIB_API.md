@@ -26,6 +26,9 @@
    - Ensure any manual additive noise matches `gs.u.shape` (or call `gs.initialize(radius=10, noise_amp=0.05, seed=42)`).
 8. **`skimage` availability:**
    - Only `skimage.measure.label` and `skimage.measure.block_reduce` (and `scipy.ndimage.block_reduce`) are shimmed. Full `scikit-image` (`skimage.filters`, `skimage.morphology`) is not installed — use `scipy.ndimage`.
+9. **`lorenz` / `simulate_lorenz` / `simulate_lorenz63` return 2D `(steps, 3)` by default:**
+   - Columns are `[x, y, z]`. Before passing to `scipy.signal.sosfiltfilt` or `filtfilt` (which default to `axis=-1` and fail on width 3 < `padlen`), slice a 1D component `x = traj[:, 0]` or pass `component='x'`.
+   - Supports `N=`/`steps=`, `fs=`/`sampling_rate=` (`dt = 1.0 / fs` when `dt` omitted), and `seed=`.
 
 ---
 
@@ -152,12 +155,18 @@
 - **`def simulate_coupled_logistic_map(N: int = 100, steps: int = 1000, r: float = 3.865, eps: float = 0.132, seed: int | None = None, transient: int = 100) -> ndarray`**
   - *Summary:* Simulates a 1D coupled logistic map lattice over time.
   - *Returns / Behavior:* 2D `ndarray` of shape `(steps, N)` (post-transient)
-- **`def lorenz(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = 0.01, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=(1.0, 1.0, 1.0), **kwargs)`**
+- **`def lorenz(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = None, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=None, fs: float = None, seed: int = None, component=None, **kwargs)`**
   - *Summary:* Lorenz 63 chaotic attractor:
-  - *Returns / Behavior:* 3D derivative `ndarray (3,)` if single state given without `steps`, or 2D trajectory `ndarray (steps, 3)` when `steps`/`n`/`T` provided
-- **`def simulate_lorenz(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = 0.01, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=(1.0, 1.0, 1.0), **kwargs)`**
+  - *Returns / Behavior:* 3D derivative `ndarray (3,)` if single state given without `steps`/`N`, or 2D trajectory `ndarray (steps, 3)` when `steps`/`n`/`T`/`N` provided (`component='x'` -> 1D `(steps,)`)
+- **`def lorenz63(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = None, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=None, fs: float = None, seed: int = None, component=None, **kwargs)`**
   - *Summary:* Lorenz 63 chaotic attractor:
-  - *Returns / Behavior:* 2D trajectory `ndarray` of shape `(steps, 3)`
+  - *Returns / Behavior:* Alias for `lorenz` — supports `N=`, `fs=`/`sampling_rate=`, `seed=`, `component='x'|'y'|'z'`
+- **`def simulate_lorenz(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = None, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=None, fs: float = None, seed: int = None, component=None, **kwargs)`**
+  - *Summary:* Lorenz 63 chaotic attractor:
+  - *Returns / Behavior:* 2D trajectory `ndarray` of shape `(steps, 3)` (or 1D `(steps,)` if `component='x'|'y'|'z'`)
+- **`def simulate_lorenz63(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = None, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=None, fs: float = None, seed: int = None, component=None, **kwargs)`**
+  - *Summary:* Lorenz 63 chaotic attractor:
+  - *Returns / Behavior:* Alias for `simulate_lorenz` — 2D `(steps, 3)` trajectory (slice `traj[:, 0]` or pass `component='x'` before 1D `sosfiltfilt`/`filtfilt`)
 
 ## `colony_lib.network_topology` — Spectral Graph Theory & Canonical Network Topologies
 

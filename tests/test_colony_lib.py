@@ -481,5 +481,37 @@ def test_eeg_10_20_canonical_topology():
     assert np.array_equal(generate_topology("eeg-10-20"), A)
 
 
+def test_simulate_lorenz63_aliases_and_kwargs():
+    from colony_lib.dynamics import lorenz, lorenz63, simulate_lorenz, simulate_lorenz63
+
+    assert simulate_lorenz is lorenz
+    assert simulate_lorenz63 is lorenz
+    assert lorenz63 is lorenz
+
+    # Single-state derivative mode preserved
+    deriv = lorenz([1.0, 2.0, 3.0], sigma=10.0, rho=28.0, beta=8.0 / 3.0)
+    assert deriv.shape == (3,)
+    assert np.allclose(deriv, [10.0, 23.0, -6.0])
+
+    # Default deterministic trajectory (no seed) matches explicit dt = 1/fs
+    traj_dt = simulate_lorenz(steps=200, dt=0.005, transient=100)
+    traj_fs = simulate_lorenz63(N=200, fs=200.0, transient=100)
+    assert traj_fs.shape == (200, 3)
+    assert np.allclose(traj_dt, traj_fs)
+
+    # Seed produces distinct reproducible trajectories when x0 is default
+    s1 = simulate_lorenz63(N=150, fs=100, seed=20261206, transient=50)
+    s1_again = simulate_lorenz63(N=150, fs=100, seed=20261206, transient=50)
+    s2 = simulate_lorenz63(N=150, fs=100, seed=20261207, transient=50)
+    assert np.array_equal(s1, s1_again)
+    assert not np.allclose(s1, s2)
+
+    # Component / scalar extraction for direct 1D filtering
+    x_1d = simulate_lorenz63(N=150, fs=100, seed=20261206, transient=50, component="x")
+    assert x_1d.shape == (150,)
+    assert np.array_equal(x_1d, s1[:, 0])
+
+
+
 
 
