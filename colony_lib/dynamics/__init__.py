@@ -97,6 +97,10 @@ def lorenz(
       3. RK4 trajectory integration: lorenz(rho=28.0, steps=10000, dt=0.01, transient=1000) -> (steps, 3) np.ndarray
          Also accepts N=, fs=/sampling_rate= (sets dt = 1/fs when dt omitted), seed= (perturbs default x0),
          and component='x'|'y'|'z'|0|1|2 (returns 1D scalar series of shape (steps,)).
+    Note:
+      By default (`component=None`), trajectory calls return 2D shape `(steps, 3)` (`[x, y, z]`).
+      For 1D `scipy.signal.sosfiltfilt`/`filtfilt` (which filter along `axis=-1`) or `takens_embedding`,
+      pass `component='x'` or slice `traj[:, 0]` to avoid `padlen` / dimension errors.
     """
     explicit_x0 = x0 is not None
     if x0 is None:

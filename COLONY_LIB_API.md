@@ -27,8 +27,12 @@
 8. **`skimage` availability:**
    - Only `skimage.measure.label` and `skimage.measure.block_reduce` (and `scipy.ndimage.block_reduce`) are shimmed. Full `scikit-image` (`skimage.filters`, `skimage.morphology`) is not installed — use `scipy.ndimage`.
 9. **`lorenz` / `simulate_lorenz` / `simulate_lorenz63` return 2D `(steps, 3)` by default:**
-   - Columns are `[x, y, z]`. Before passing to `scipy.signal.sosfiltfilt` or `filtfilt` (which default to `axis=-1` and fail on width 3 < `padlen`), slice a 1D component `x = traj[:, 0]` or pass `component='x'`.
+   - Columns are `[x, y, z]`. Passing the 2D `(steps, 3)` array directly to `scipy.signal.sosfiltfilt(sos, traj)` or `filtfilt(b, a, traj)` filters along `axis=-1` (length `3 < padlen=27`) and raises `ValueError: The length of the input vector x must be greater than padlen`; 1D `colony_lib.recurrence.takens_embedding` likewise expects a 1D scalar series.
+   - Always pass `component='x'` (`x = simulate_lorenz63(N=5000, fs=100, seed=42, component='x')` -> 1D `(steps,)`) or slice `x = traj[:, 0]` before 1D filtering or Takens embedding.
    - Supports `N=`/`steps=`, `fs=`/`sampling_rate=` (`dt = 1.0 / fs` when `dt` omitted), and `seed=`.
+10. **`simulate_kuramoto(...)` returns a `KuramotoResult` `dict`, NOT a 2D `(T, N)` phase trajectory:**
+   - Steady-state mean order parameter is `res['steady_mean_r']` (`float`, alias `res['mean_R']`); full time series $r(t)$ is 1D `res['r_series']` of shape `(T,)`; final oscillator phases are 1D `res['theta']` / `res['phases']` of shape `(N,)`.
+   - Never slice `res[-1000:, :]` (raises `KeyError`) or `res['theta'][-1000:, :]` (1D final snapshot). Use `res['steady_mean_r']` or `res['r_series'][-1000:].mean()`.
 
 ---
 
@@ -163,10 +167,10 @@
   - *Returns / Behavior:* Alias for `lorenz` — supports `N=`, `fs=`/`sampling_rate=`, `seed=`, `component='x'|'y'|'z'`
 - **`def simulate_lorenz(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = None, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=None, fs: float = None, seed: int = None, component=None, **kwargs)`**
   - *Summary:* Lorenz 63 chaotic attractor:
-  - *Returns / Behavior:* 2D trajectory `ndarray` of shape `(steps, 3)` (or 1D `(steps,)` if `component='x'|'y'|'z'`)
+  - *Returns / Behavior:* 2D trajectory `ndarray` of shape `(steps, 3)` by default (pass `component='x'` or slice `traj[:, 0]` for 1D `sosfiltfilt`/`filtfilt`/`takens_embedding`)
 - **`def simulate_lorenz63(*args, state=None, sigma: float = 10.0, rho: float = 28.0, beta: float = 2.6666666666666665, dt: float = None, steps: int = None, n: int = None, T: int = None, transient: int = 1000, x0=None, fs: float = None, seed: int = None, component=None, **kwargs)`**
   - *Summary:* Lorenz 63 chaotic attractor:
-  - *Returns / Behavior:* Alias for `simulate_lorenz` — 2D `(steps, 3)` trajectory (slice `traj[:, 0]` or pass `component='x'` before 1D `sosfiltfilt`/`filtfilt`)
+  - *Returns / Behavior:* Alias for `simulate_lorenz` — 2D `(steps, 3)` by default; pass `component='x'` (or slice `traj[:, 0]`) before 1D `scipy.signal.sosfiltfilt`/`filtfilt` or `takens_embedding`
 
 ## `colony_lib.network_topology` — Spectral Graph Theory & Canonical Network Topologies
 
@@ -377,4 +381,12 @@ emb = takens_embedding((af3 - af3.mean()) / af3.std(), m=3, tau=2)
 R = recurrence_matrix(emb, target_rr=0.10)    # single uint8 2D array!
 rqa_res = compute_rqa_metrics(R)
 print(rqa_res['DET'], rqa_res['ENT'], rqa_res['RR'])
+
+# 4. 1D Bandpass Filtering + Fixed-eps RQA on Lorenz63 (pass component='x'!)
+from scipy.signal import butter, sosfiltfilt
+from colony_lib.dynamics import simulate_lorenz63
+x = simulate_lorenz63(N=5000, fs=100, seed=42, component='x')  # 1D shape (5000,)
+sos = butter(4, [4.0, 8.0], btype='band', fs=100, output='sos')
+band_x = sosfiltfilt(sos, x)
+emb_x = takens_embedding((band_x - band_x.mean()) / band_x.std(), m=3, tau=2)
 ```
