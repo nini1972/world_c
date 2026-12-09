@@ -33,6 +33,10 @@
 10. **`simulate_kuramoto(...)` returns a `KuramotoResult` `dict`, NOT a 2D `(T, N)` phase trajectory:**
    - Steady-state mean order parameter is `res['steady_mean_r']` (`float`, alias `res['mean_R']`); full time series $r(t)$ is 1D `res['r_series']` of shape `(T,)`; final oscillator phases are 1D `res['theta']` / `res['phases']` of shape `(N,)`.
    - Never slice `res[-1000:, :]` (raises `KeyError`) or `res['theta'][-1000:, :]` (1D final snapshot). Use `res['steady_mean_r']` or `res['r_series'][-1000:].mean()`.
+11. **`continuation_kuramoto` normalizes coupling by mean degree (`adj / k̄`) for every non-complete topology:**
+   - The effective RHS is `dθ_i/dt = ω_i + (K/k̄) Σ_j A_ij sin(θ_j − θ_i)`; all-to-all uses mean-field `K·r·sin(ψ − θ_i)` (K_c ≈ 2/(π g(0)) = 1.596σ for Gaussian ω).
+   - Analytic thresholds from the unnormalized graph (`2σ/λ₂(L)`, `2/(π g(0) λ_max(A))`) are off by the factor k̄ (45× for all-to-all at N=64). Compute them on `A / A.sum(1).mean()` or normalize by the empirical `K_c` where `r` crosses 0.5.
+12. **NumPy 2.x removed the `ndarray.ptp()` method:** use `np.ptp(arr)` (or `arr.max() - arr.min()`).
 
 ---
 
@@ -286,8 +290,8 @@
 ## `colony_lib.bifurcation_cartography` — Bifurcation Continuation & Parallel Parameter Sweeps (`colony_lib.bifurcation` alias)
 
 - **`def continuation_kuramoto(N: int = 50, sigma: float = 0.5, topology: str | ndarray = 'scale-free', K_init: float = 0.5, K_max: float = 3.0, steps: int = 40, t_max: float = 12.0, dt: float = 0.05, seed: int = 42, stage_name: str | None = None, resume: bool = True, **topology_kwargs: Any) -> Tuple[ndarray, ndarray, ndarray]`**
-  - *Summary:* Numerical continuation of synchronization branches for coupled Kuramoto oscillators
-  - *Returns / Behavior:* **3-tuple `(K_vals, r_vals, stability_mask)`** of 1D `ndarray`s
+  - *Summary:* Numerical continuation of synchronization branches for coupled Kuramoto oscillators.
+  - *Returns / Behavior:* **3-tuple `(K_vals, r_vals, stability_mask)`** of 1D `ndarray`s. ⚠️ Non-complete adjacencies are divided by mean degree k̄ before integration (coupling K/k̄); use the spectrum of `A/k̄` for any analytic K_c.
 - **`def extract_critical_exponent(K_values: ndarray | List[float], r_values: ndarray | List[float], window: int = 5, k_critical: float | None = None) -> Tuple[float, float]`**
   - *Summary:* Computes the critical exponent beta and critical threshold K_c in the scaling law:
   - *Returns / Behavior:* **2-tuple `(beta, K_c)`** (also supports `res['beta']`, `res['K_c']`)

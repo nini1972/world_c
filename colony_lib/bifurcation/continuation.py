@@ -264,10 +264,20 @@ def continuation_kuramoto(
     **topology_kwargs: Any
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Numerical continuation of synchronization branches for coupled Kuramoto oscillators
-    across network topologies. Carries forward final oscillator phases along the branch.
-    Supports string topology names or a 2D adjacency matrix, plus optional stage
-    checkpointing/resumption via `stage_name`.
+    Numerical continuation of synchronization branches for coupled Kuramoto oscillators.
+
+    Carries forward final oscillator phases along the branch. Supports string topology
+    names or a 2D adjacency matrix, plus optional stage checkpointing/resumption via
+    `stage_name`.
+
+    Coupling convention: for any non-complete topology (string name or adjacency matrix),
+    the adjacency is divided by the mean degree k̄ = mean_i(#neighbors) before
+    integration, i.e. dθ_i/dt = ω_i + (K/k̄) Σ_j A_ij sin(θ_j − θ_i). For
+    'all-to-all'/'complete'/'mean-field' the mean-field form K·r·sin(ψ−θ_i) is used
+    (Kuramoto K_c = 2/(π g(0)) ≈ 1.596σ for Gaussian ω). Consequently, thresholds
+    derived from the UNNORMALIZED Laplacian/adjacency (e.g. 2σ/λ₂(L),
+    Restrepo–Ott–Hunt 2/(π g(0) λ_max(A))) must use the spectrum of A/k̄, or be
+    compared against the empirical K_c(r=0.5).
     """
     import hashlib
     from ..network_topology import generate_topology
