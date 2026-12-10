@@ -15,6 +15,7 @@
    - Always unpack `evals, evecs = laplacian_spectrum(A)` (calling `np.real(laplacian_spectrum(A))` raises `AttributeError: 'tuple' object has no attribute 'real'`).
    - Eigenvalues are sorted ascending: `evals[0] == 0.0`, `evals[1] == spectral_gap(A)` (`lambda_1`).
    - Default `normalized=False` is the combinatorial Laplacian $L = D - A$ (1D ring $C_N$: $4\sin^2(\pi/N)$); `normalized=True` is $I - D^{-1/2}AD^{-1/2}$ ($2\sin^2(\pi/N)$).
+   - Pass adjacency matrix `A` or `nx.Graph` — **NEVER** pass a precomputed Laplacian `L` (produces negative eigenvalues like `evals[0] = -6.48`; call `np.linalg.eigvalsh(L)` if `L` is already built).
 3. **`recurrence_matrix(embedded_points, ...)` returns a single 2D `uint8` `ndarray`, NOT a tuple:**
    - Write `R = recurrence_matrix(emb, epsilon=0.3)` or quantile-matched `R = recurrence_matrix(emb, target_rr=0.10)`. Do **not** tuple-unpack.
 4. **`compute_rqa_metrics(R)` returns a `dict` with both full and short keys:**
@@ -37,6 +38,11 @@
    - The effective RHS is `dθ_i/dt = ω_i + (K/k̄) Σ_j A_ij sin(θ_j − θ_i)`; all-to-all uses mean-field `K·r·sin(ψ − θ_i)` (K_c ≈ 2/(π g(0)) = 1.596σ for Gaussian ω).
    - Analytic thresholds from the unnormalized graph (`2σ/λ₂(L)`, `2/(π g(0) λ_max(A))`) are off by the factor k̄ (45× for all-to-all at N=64). Compute them on `A / A.sum(1).mean()` or normalize by the empirical `K_c` where `r` crosses 0.5.
 12. **NumPy 2.x removed the `ndarray.ptp()` method:** use `np.ptp(arr)` (or `arr.max() - arr.min()`).
+13. **`scipy.signal.filtfilt` / `sosfiltfilt` `padlen` & segment-length guard:**
+   - `filtfilt(b, a, x)` requires `len(x) > 3 * max(len(a), len(b))` (and `sosfiltfilt` requires `len(x) > 3 * (2 * n_sections + 1)`; custom `padlen=300` requires `len(x) > 300`).
+   - Always guard `len(x) > padlen` (and `x.ndim == 1` per Pitfall 9) before bandpass filtering, skipping/logging short slices cleanly rather than emitting `NaN` arrays.
+14. **Long World C sweeps & `StageTracker` wall-clock budgeting (`1800s` cap):**
+   - Large grid/percolation sweeps (e.g., `P=512`, `64+` seeds) can hit the `1800s` per-job timeout. Checkpoint via `StageTracker('<stage_name>')` at per-seed or per-slice granularity (not only after an entire `P=512` batch) and resume cleanly via `stage_name` + `resume_from_job_id`.
 
 ---
 

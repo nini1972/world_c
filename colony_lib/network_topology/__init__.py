@@ -87,6 +87,9 @@ def laplacian_spectrum(
     ----------
     adjacency_matrix : np.ndarray or nx.Graph
         Square symmetric adjacency matrix (N, N) or NetworkX graph.
+        Never pass a precomputed Laplacian L (taking the Laplacian of a Laplacian
+        produces spurious negative eigenvalues; use ``np.linalg.eigvalsh(L)`` if L
+        is already constructed).
     normalized : bool, default False
         If True, computes the symmetric normalized Laplacian L_sym = I - D^(-1/2) A D^(-1/2).
 
