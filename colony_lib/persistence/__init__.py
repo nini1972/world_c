@@ -349,6 +349,8 @@ class StageTracker:
     record_stage = save_stage
     mark_done = save_stage
     set = save_stage
+    save = save_stage
+    save_artifact = save_stage
 
     def __setitem__(self, slice_key: Any, data: Any) -> None:
         self.save_stage(slice_key, data)
@@ -445,6 +447,24 @@ class StageTracker:
 
     load_stage = get_stage
     get = get_stage
+    load = get_stage
+
+    def load_artifact(self, slice_key: Any = "final", default: Any = None) -> Any:
+        """Loads a saved stage slice by key, or falls back to on-disk artifact lookup if `slice_key` is a file."""
+        val = self.get_stage(slice_key=slice_key, default=None)
+        if val is not None:
+            return val
+        k = _normalize_key(slice_key)
+        if k in self._stages:
+            return self._unpack_value(self._stages[k])
+        if isinstance(slice_key, str) and any(
+            slice_key.lower().endswith(ext) for ext in (".npz", ".npy", ".json", ".csv", ".txt", ".md")
+        ):
+            try:
+                return load_artifact(slice_key)
+            except FileNotFoundError:
+                return default
+        return default
 
     def load_state(self, slice_key: Any = "final", default: Any = None) -> Any:
         """Loads either the requested stage slice or the synthesized aggregate stage state."""
