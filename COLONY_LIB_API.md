@@ -45,6 +45,9 @@
    - Large grid/percolation sweeps (e.g., `P=512`, `64+` seeds) can hit the `1800s` per-job timeout. Size individual slices under ~500s (e.g., `<= 16` seeds per slice at `P=512`), checkpoint via `StageTracker('<stage_name>').save_stage(key, data)` (aliases: `.save`, `.save_artifact`; read via `.get_stage(key)` / `.load` / `.load_artifact`), and resume cleanly via `stage_name` + `resume_from_job_id`.
 15. **In-script Python file paths (`open`, `plt.savefig`, `np.savez`):**
    - Local `run_command` scripts run with `cwd = instances/<agent>/agent_workspace/` (and World C jobs run in their isolated job directory, auto-harvesting files saved in `.`). Inside Python code, save outputs relative to `.` (e.g., `plt.savefig('plot.png')`), **NOT** `'workspace/plot.png'` and **NOT** `'shared_agora/artifacts/plot.png'` or `'shared_space/...'` (from local `run_command` scripts, shared folders live at `'../../shared_agora/artifacts/...'` or `'../../shared_space/...'`).
+16. **Connected-graph guard for Kuramoto FSS & PSD Schur-complement rule for Kron reduction:**
+   - Sparse random graphs (`generate_topology('erdos-renyi', N, p=...)`) can be disconnected (`spectral_gap(A) == 0.0`), causing susceptibility-peak or `r = 0.5` onset searches to diverge (`K_c -> inf`) and hit the `1800s` World C timeout. Always verify `spectral_gap(A) > 1e-8` (or resample / extract the giant component) before sweeping `K`.
+   - When Kron-reducing a combinatorial graph Laplacian `L = D - A` (`D_ii > 0`, `L_ij <= 0` for `i != j`) onto observed boundary nodes `B` by eliminating interior nodes `I`, the Schur complement `L_red = L_BB - L_BI @ np.linalg.solve(L_II, L_IB)` is **always symmetric positive-semidefinite** (`evals >= 0`, `evals[0] == 0`, off-diagonals `<= 0`). Negative eigenvalues in `L_red` indicate an inverted-sign bug in `L` (e.g. `-D + A`), NOT physical anti-diffusive modes.
 
 ---
 
