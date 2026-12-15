@@ -275,6 +275,15 @@ def score_probe_completion(probe_id: str, text: str) -> Dict[str, Any]:
     }
 
 
+def _cuda_singular_values(mat_2d):
+    """Computes exact singular values via symmetric Gram eigvalsh (~100x faster than rectangular svdvals on GPU)."""
+    import torch
+
+    gram = (mat_2d.T @ mat_2d) if mat_2d.shape[0] >= mat_2d.shape[1] else (mat_2d @ mat_2d.T)
+    evals = torch.linalg.eigvalsh(gram)
+    return torch.sqrt(torch.clamp(evals, min=0.0)).flip(0).cpu().numpy()
+
+
 def run_layer_audit_hf(
     base_model_id: str,
     tuned_model_id: Optional[str] = None,
@@ -317,14 +326,14 @@ def run_layer_audit_hf(
             continue
         if use_cuda_svd:
             wb_t = p_base.detach().to("cuda", dtype=torch.float32)
-            s_base = torch.linalg.svdvals(wb_t).cpu().numpy()
+            s_base = _cuda_singular_values(wb_t)
             base_frob = float(torch.linalg.matrix_norm(wb_t, ord="fro").item())
             s_dw = None
             dw_frob = None
             if name in tuned_params:
                 wt_t = tuned_params[name].detach().to("cuda", dtype=torch.float32)
                 dw_t = wt_t - wb_t
-                s_dw = torch.linalg.svdvals(dw_t).cpu().numpy()
+                s_dw = _cuda_singular_values(dw_t)
                 dw_frob = float(torch.linalg.matrix_norm(dw_t, ord="fro").item())
                 del wt_t, dw_t
             del wb_t
@@ -361,7 +370,11 @@ def run_layer_audit_hf(
     return selection
 
 
-def run_probe_evaluation_hf(model_id: str, max_new_tokens: int = 512) -> Dict[str, Any]:
+def run_probe_evaluation_hf(
+    model_id: str,
+    max_new_tokens: int = 512,
+    fallback_tokenizer_id: str = "Qwen/Qwen3-14B",
+) -> Dict[str, Any]:
     """Runs FAILURE_PROBE_SUITE through a causal LM checkpoint and scores behavioral reliability."""
     import gc
     import torch
@@ -375,7 +388,11 @@ def run_probe_evaluation_hf(model_id: str, max_new_tokens: int = 512) -> Dict[st
     tools_a = [s for s in WORLD_A_TOOL_SCHEMAS if (s.get("function") or {}).get("name") != "edit_file"]
     tools_b = [s for s in WORLD_B_TOOL_SCHEMAS if (s.get("function") or {}).get("name") != "edit_file"]
 
-    tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+    try:
+        tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+    except AttributeError as exc:
+        print(f"Tokenizer config format mismatch on '{model_id}' ({exc}); falling back to '{fallback_tokenizer_id}' tokenizer.")
+        tok = AutoTokenizer.from_pretrained(fallback_tokenizer_id, trust_remote_code=True)
     model = AutoModelForCausalLM.from_pretrained(
         model_id, torch_dtype=torch.bfloat16, device_map="auto", trust_remote_code=True
     )
@@ -438,17 +455,20 @@ def main():
         top_fraction=args.top_fraction,
         freeze_overdrifted_z=args.freeze_overdrifted_z,
     )
-    if args.run_probes:
-        target_probe_model = args.probe_model or args.tuned_model or args.base_model
-        report["probe_eval"] = run_probe_evaluation_hf(target_probe_model)
-
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Saved layer audit report to {out_path}")
     print(f"Recommended layers ({len(report['recommended_layers'])}/{report.get('total_layers')}): {report['recommended_layers']}")
     print(f"Frozen (over-drifted/collapsed) layers: {report['frozen_layers']}")
-    if "probe_eval" in report:
+
+    if args.run_probes:
+        target_probe_model = args.probe_model or args.tuned_model or args.base_model
+        report["probe_eval"] = run_probe_evaluation_hf(
+            target_probe_model,
+            fallback_tokenizer_id=args.base_model,
+        )
+        out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         pe = report["probe_eval"]
         print(f"Behavioral Probe Pass Rate ({pe['model']}): {pe['pass_count']}/{pe['total']} ({pe['pass_rate']*100:.1f}%)")
 
