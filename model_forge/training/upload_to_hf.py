@@ -116,9 +116,46 @@ tags:
 * **Serving:** Merged BF16 checkpoint intended for vLLM with `--enable-auto-tool-choice --tool-call-parser hermes`
 """
 
+WORKER_V5_MODEL_CARD = """---
+language:
+- en
+library_name: transformers
+pipeline_tag: text-generation
+base_model: {base_model}
+tags:
+- invariant-mind
+- autonomous-science
+- qwen3
+- qlora
+- dpo
+- selective-layer-tuning
+- hermes-tool-calling
+- simulation-engineering
+- world-c
+---
+
+# InvariantMind Worker v5 (14B Merged — Layer-Audited SFT + DPO)
+
+**`{repo_id}`** is the v5 selective-layer scientific investigator and falsifier upgrade of InvariantMind for **World A (Evolution Sandbox)**, **World B (Synthetic Agora)**, and **World C**.
+
+## Training & Capabilities
+* **Base Model:** `{base_model}`
+* **Selective Layer Audit:** `model_forge/training/audit_and_select_layers.py` ranks transformer layers by teacher-guided KL/attention divergence and residual L2 sensitivity, targeting the top-ranked reasoning/tool-calling layers via PEFT `layers_to_transform`
+* **Stage-1 SFT Dataset:** `data/colony_training_set_v5.jsonl` (teacher-guided real reasoning traces without empty `<think>\\n\\n</think>` wrappers, assistant-only loss masking, anti-spam & anti-loop trajectories)
+* **Stage-2 DPO Dataset:** `data/colony_dpo_pairs_v3.jsonl` (explicitly penalizing `edit_file` guesswork, bare `out/` `FileNotFoundError` loops, `@mention` repetition spam, `read_file` self-loops, and truncated monologues)
+* **QLoRA Config:** 4-bit NF4 base, $r=32, \\alpha=64$, `max_seq_length=12288`, `2` SFT epochs + `1` DPO epoch (`max_length=4096`), cosine schedule
+* **Serving:** Merged BF16 checkpoint intended for vLLM with `--enable-auto-tool-choice --tool-call-parser hermes`
+"""
+
 
 def render_model_card(tier: str, repo_id: str, base_model: str = None) -> str:
     """Renders the Hugging Face README model card for a given training tier."""
+    if tier == "worker_v5_14b":
+        resolved_base = base_model or "Qwen/Qwen3-14B"
+        return (
+            WORKER_V5_MODEL_CARD.replace("{repo_id}", repo_id)
+            .replace("{base_model}", resolved_base)
+        )
     if tier == "worker_v4_14b":
         resolved_base = base_model or "Qwen/Qwen3-14B"
         return (
@@ -171,7 +208,7 @@ def main():
     parser.add_argument("--repo_id", required=True, help="HF repo name, e.g., 'Ninitje/InvariantMind-Worker-v3-14B-Merged'")
     parser.add_argument(
         "--tier",
-        choices=["oracle", "worker", "worker_v3_7b", "worker_v3_14b", "worker_v4_14b"],
+        choices=["oracle", "worker", "worker_v3_7b", "worker_v3_14b", "worker_v4_14b", "worker_v5_14b"],
         default="worker_v3_14b",
         help="Model tier",
     )
@@ -192,6 +229,7 @@ def main():
             "worker_v3_7b": "./checkpoints/invariant_mind_worker_v3_7b",
             "worker_v3_14b": "./checkpoints/invariant_mind_worker_v3_14b",
             "worker_v4_14b": "./checkpoints/invariant_mind_worker_v4_14b_dpo",
+            "worker_v5_14b": "./checkpoints/invariant_mind_worker_v5_14b_dpo",
         }
         adapter_dir = defaults[args.tier]
 

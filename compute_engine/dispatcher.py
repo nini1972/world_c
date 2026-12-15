@@ -148,10 +148,8 @@ class ComputeDispatcher:
         """Sets up job workspace and persists spec."""
         job_dir = self._get_job_dir(spec.job_id)
         os.makedirs(job_dir, exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "world_c_results"), exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "workspace"), exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "artifacts"), exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "results"), exist_ok=True)
+        for sub_dir in ("world_c_results", "workspace", "artifacts", "results", "out", "output", "plots", "figures"):
+            os.makedirs(os.path.join(job_dir, sub_dir), exist_ok=True)
         
         # If script_content is provided directly, write entrypoint.py (or entrypoint.sh if bash script)
         if getattr(spec, "script_content", ""):
@@ -305,10 +303,8 @@ except Exception as err:
 
         stage_dir = self._resolve_stage_dir(spec)
         os.makedirs(stage_dir, exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "world_c_results"), exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "workspace"), exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "artifacts"), exist_ok=True)
-        os.makedirs(os.path.join(job_dir, "results"), exist_ok=True)
+        for sub_dir in ("world_c_results", "workspace", "artifacts", "results", "out", "output", "plots", "figures"):
+            os.makedirs(os.path.join(job_dir, sub_dir), exist_ok=True)
         author_res_dir = self._resolve_author_results_dir(spec)
         if author_res_dir:
             os.makedirs(author_res_dir, exist_ok=True)
@@ -407,6 +403,20 @@ except Exception as err:
                 "cannot be pickled by multiprocessing.Pool. Avoid multiprocessing.Pool in exec()-run "
                 "World C wrappers — instead execute the script directly as entrypoint, or use "
                 "vectorized NumPy, Numba @njit(parallel=True) + prange, or ThreadPoolExecutor."
+            )
+        elif (
+            result.status == JobStatus.FAILED
+            and not result.error_message
+            and result.stderr_tail
+            and "FileNotFoundError" in result.stderr_tail
+        ):
+            m_fnf = re.search(r"FileNotFoundError:.*?['\"]([^'\"]+)['\"]", result.stderr_tail)
+            missing_path = m_fnf.group(1) if m_fnf else "<missing_path>"
+            result.error_message = (
+                f"FileNotFoundError for '{missing_path}': World C runs inside an isolated working directory. "
+                "If writing outputs, create parent directories first with "
+                "`os.makedirs(os.path.dirname(path) or '.', exist_ok=True)` (or write to './'); "
+                "if reading inputs, generate or embed required data inside the script or stage via StageTracker."
             )
                 
         # Scan for generated artifacts

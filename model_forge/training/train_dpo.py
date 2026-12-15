@@ -7,21 +7,8 @@ using the Colony's peer-review debate records.
 import os
 import argparse
 import yaml
+import re
 import json
-import torch
-from datasets import Dataset
-from transformers import (
-    AutoTokenizer,
-    AutoModelForCausalLM,
-    BitsAndBytesConfig,
-    TrainingArguments
-)
-from peft import LoraConfig, PeftModel, prepare_model_for_kbit_training
-try:
-    from trl import DPOConfig, DPOTrainer
-except ImportError:
-    from trl import DPOTrainer
-    DPOConfig = TrainingArguments
 
 def parse_args():
     parser = argparse.ArgumentParser(description="DPO alignment for InvariantMind")
@@ -29,17 +16,47 @@ def parse_args():
     parser.add_argument("--base_model", default="deepseek-ai/DeepSeek-R1-Distill-Qwen-14B")
     parser.add_argument("--dpo_data", default="../../data/colony_dpo_pairs_v1.jsonl")
     parser.add_argument("--output_dir", default="./checkpoints/invariant_mind_dpo")
+    parser.add_argument("--max_length", type=int, default=4096)
+    parser.add_argument("--max_prompt_length", type=int, default=2560)
     return parser.parse_args()
 
+
+def normalize_qwen3_think_blocks(text: str) -> str:
+    """Collapse empty '<think>\\n\\n</think>\\n\\n<think>...' wrappers into a single <think> block."""
+    if not isinstance(text, str):
+        return text
+    return re.sub(r"<think>\s*</think>\s*<think>", "<think>", text)
+
+
 def load_dpo_dataset(path: str):
+    from datasets import Dataset
+
     pairs = []
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
             if line.strip():
-                pairs.append(json.loads(line))
+                row = json.loads(line)
+                for key in ("prompt", "chosen", "rejected"):
+                    if key in row and isinstance(row[key], str):
+                        row[key] = normalize_qwen3_think_blocks(row[key])
+                pairs.append(row)
     return Dataset.from_list(pairs)
 
 def main():
+    import torch
+    from transformers import (
+        AutoTokenizer,
+        AutoModelForCausalLM,
+        BitsAndBytesConfig,
+        TrainingArguments,
+    )
+    from peft import LoraConfig, PeftModel, prepare_model_for_kbit_training
+    try:
+        from trl import DPOConfig, DPOTrainer
+    except ImportError:
+        from trl import DPOTrainer
+        DPOConfig = TrainingArguments
+
     args = parse_args()
     print("=" * 60)
     print("🎯 Launching InvariantMind-v1 Direct Preference Optimization (DPO)")
@@ -91,8 +108,8 @@ def main():
         "save_strategy": "epoch",
         "gradient_checkpointing": True,
         "beta": 0.1,
-        "max_length": 2048,
-        "max_prompt_length": 1024,
+        "max_length": args.max_length,
+        "max_prompt_length": args.max_prompt_length,
     }
     if "warmup_ratio" in arg_sig.parameters:
         training_kwargs["warmup_ratio"] = 0.1
@@ -117,9 +134,9 @@ def main():
     if "beta" in dpo_sig.parameters:
         dpo_kwargs["beta"] = 0.1
     if "max_length" in dpo_sig.parameters:
-        dpo_kwargs["max_length"] = 2048
+        dpo_kwargs["max_length"] = args.max_length
     if "max_prompt_length" in dpo_sig.parameters:
-        dpo_kwargs["max_prompt_length"] = 1024
+        dpo_kwargs["max_prompt_length"] = args.max_prompt_length
 
     dpo_trainer = DPOTrainer(**dpo_kwargs)
     

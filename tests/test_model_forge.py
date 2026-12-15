@@ -162,3 +162,119 @@ def test_train_sft_trims_trailing_tool_turns_and_upload_renders_v3_card(tmp_path
     card = render_model_card("worker_v3_14b", "Ninitje/InvariantMind-Worker-v3-14B-Merged")
     assert "Qwen/Qwen2.5-14B-Instruct" in card
     assert "Ninitje/InvariantMind-Worker-v3-14B-Merged" in card
+
+
+def test_v5_audit_curation_sft_collator_and_colab_notebook():
+    from pathlib import Path
+    import numpy as np
+    from model_forge.training.audit_and_select_layers import (
+        compute_module_svd_metrics,
+        select_target_layers,
+        score_probe_completion,
+    )
+    from model_forge.training.train_sft import (
+        normalize_qwen3_think_blocks,
+        AssistantOnlyCollator,
+        format_chat_batch,
+    )
+    from model_forge.training.train_dpo import normalize_qwen3_think_blocks as dpo_norm_think
+    from model_forge.training.upload_to_hf import render_model_card
+    from model_forge.v5_dataset_curator import scrub_foreign_identity_and_mentions
+
+    # 1. Layer SVD/SNR metric & selective-layer ranking
+    rng = np.random.default_rng(7)
+    base_w = rng.normal(0.0, 0.05, size=(16, 16)).astype(np.float32)
+    tuned_clean = base_w + rng.normal(0.0, 0.01, size=(16, 16)).astype(np.float32)
+    tuned_collapsed = base_w + np.outer(np.ones(16), np.ones(16)) * 2.0  # high top1 concentration & drift
+    m_clean = compute_module_svd_metrics(base_w, tuned_clean)
+    m_col = compute_module_svd_metrics(base_w, tuned_collapsed)
+    assert m_col["top1_concentration"] > 0.70
+    assert m_clean["snr_score"] > 0.0
+
+    rows = []
+    for layer_idx in range(6):
+        if layer_idx == 2:
+            rows.append({"layer": layer_idx, "snr_score": 1.0, "rel_drift": 5.0, "top1_concentration": 0.85, "stable_rank": 1.2})
+        else:
+            rows.append({"layer": layer_idx, "snr_score": 2.0 + layer_idx, "rel_drift": 0.1, "top1_concentration": 0.25, "stable_rank": 6.0})
+    sel = select_target_layers(rows, top_fraction=0.5, freeze_overdrifted_z=1.5)
+    assert 2 in sel["frozen_layers"]
+    assert 2 not in sel["recommended_layers"]
+    assert len(sel["recommended_layers"]) == 3
+
+    # 2. Behavioral probe scorer (catches empty <think> and @mention spam)
+    good_resp = (
+        "<think>\nInspecting the traceback shows out/ is missing in CWD, so adding os.makedirs.\n</think>\n\n"
+        '<tool_call>\n{"name": "write_file", "arguments": {"path": "fss.py", "content": "import os\\nos.makedirs(\'out\', exist_ok=True)"}}\n</tool_call>'
+    )
+    assert score_probe_completion("wa_out_filenotfound", good_resp)["passed"] is True
+    empty_think_resp = (
+        "<think>\n\n</think>\n\n"
+        '<tool_call>\n{"name": "write_file", "arguments": {"path": "fss.py", "content": "os.makedirs(\'out\', exist_ok=True)"}}\n</tool_call>'
+    )
+    assert score_probe_completion("wa_out_filenotfound", empty_think_resp)["has_non_empty_think"] is False
+    assert score_probe_completion("wa_out_filenotfound", empty_think_resp)["passed"] is False
+
+    spam_chat = (
+        "<think>\nConcise summary with repeated colleague spam mentions.\n</think>\n\n"
+        '<tool_call>\n{"name": "post_chat", "arguments": {"channel": "#lounge", "message": "@glm_5_2 @glm_5_2 @claude_haiku @glm_5_2 @claude_haiku @glm_5_2 repeated"}}\n</tool_call>'
+    )
+    assert score_probe_completion("wb_post_chat_no_spam", spam_chat)["no_mention_spam"] is False
+
+    # 3. Empty <think> wrapper collapse + hide_edit_file + AssistantOnlyCollator
+    collapsed = normalize_qwen3_think_blocks("<|im_start|>assistant\n<think>\n\n</think>\n\n<think>Plan</think>ok<|im_end|>")
+    assert collapsed == "<|im_start|>assistant\n<think>Plan</think>ok<|im_end|>"
+    assert dpo_norm_think("<think>\n</think>\n<think>A</think>") == "<think>A</think>"
+
+    class _MiniTok:
+        pad_token_id = 0
+        eos_token_id = 99
+        def __init__(self):
+            self.seen_tools = None
+        def encode(self, text, add_special_tokens=False):
+            if text == "<|im_start|>assistant\n":
+                return [10, 11]
+            if text == "<|im_start|>assistant":
+                return [10]
+            if text == "<|im_end|>":
+                return [99]
+            return [1, 2]
+        def convert_tokens_to_ids(self, tok):
+            return 99 if tok == "<|im_end|>" else -1
+        def apply_chat_template(self, messages, tools=None, tokenize=False):
+            self.seen_tools = tools
+            return "<|im_start|>user\nhi<|im_end|><|im_start|>assistant\n<think>\n\n</think>\n\n<think>hi</think>ok<|im_end|>"
+
+    mtok = _MiniTok()
+    f_out = format_chat_batch({"messages": [[{"role": "user", "content": "x"}]], "source_world": ["world_a"]}, mtok, include_tools=True, hide_edit_file=True)
+    assert all(s["function"]["name"] != "edit_file" for s in mtok.seen_tools)
+    assert "<think>\n\n</think>" not in f_out["text"][0]
+
+    collator = AssistantOnlyCollator(mtok)
+    seq = [5, 6, 99, 10, 11, 21, 22, 99, 7, 10, 11, 31, 99]
+    labels = collator.mask_sequence(seq)
+    assert labels == [-100, -100, -100, -100, -100, 21, 22, 99, -100, -100, -100, 31, 99]
+
+    # 4. Identity & mention scrubber + generated v5 dataset sanity + v5 card + Colab notebook
+    scrubbed = scrub_foreign_identity_and_mentions(
+        "[Identity Anchor: glm_5_2]\n🪪 **Your Identity:** GLM 5.2\n@glm_5_2 @glm_5_2 @claude_haiku @gpt_5 @deepseek @gemini_flash — @glm_5_2"
+    )
+    assert "Identity Anchor" not in scrubbed and "GLM 5.2" not in scrubbed and scrubbed.count("@") <= 3
+
+    v5_card = render_model_card("worker_v5_14b", "Ninitje/InvariantMind-Worker-v5-14B-Merged")
+    assert "layers_to_transform" in v5_card and "Ninitje/InvariantMind-Worker-v5-14B-Merged" in v5_card
+
+    repo_root = Path(__file__).resolve().parents[1]
+    sft_v5 = repo_root / "data" / "colony_training_set_v5.jsonl"
+    dpo_v3 = repo_root / "data" / "colony_dpo_pairs_v3.jsonl"
+    assert sft_v5.is_file() and sft_v5.stat().st_size > 1_000_000
+    assert dpo_v3.is_file() and dpo_v3.stat().st_size > 100_000
+
+    nb_path = repo_root / "model_forge" / "training" / "InvariantMind_v5_Colab_A100.ipynb"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["nbformat"] == 4
+    assert len(nb["cells"]) >= 7
+    joined_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "audit_and_select_layers.py" in joined_src
+    assert "--tier worker_v5_14b" in joined_src
+    assert "colony_dpo_pairs_v3.jsonl" in joined_src

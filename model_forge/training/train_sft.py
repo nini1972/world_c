@@ -11,6 +11,7 @@ import argparse
 import inspect
 import json
 import os
+import re
 import yaml
 
 
@@ -28,16 +29,17 @@ WORLD_A_TOOL_SCHEMAS = [
     _fn_tool("run_command", "Execute a shell or Python command inside agent_workspace.", {"command": {"type": "string"}}, ["command"]),
     _fn_tool(
         "submit_world_c_job",
-        "Submit a Python numerical simulation/sweep job to World C compute substrate (supports StageTracker & resume_from_job_id).",
+        "Submit a Python numerical simulation/sweep job to World C compute substrate (supports StageTracker, script_path, & resume_from_job_id).",
         {
             "title": {"type": "string"},
+            "script_path": {"type": "string"},
             "script_content": {"type": "string"},
             "timeout_seconds": {"type": "integer"},
             "parameters": {"type": "object"},
             "stage_name": {"type": "string"},
             "resume_from_job_id": {"type": "string"},
         },
-        ["title", "script_content"],
+        ["title"],
     ),
     _fn_tool("check_world_c_job", "Check status, logs, and artifacts of a World C job.", {"job_id": {"type": "string"}}, ["job_id"]),
     _fn_tool(
@@ -126,13 +128,16 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Train InvariantMind via QLoRA")
     parser.add_argument(
         "--tier",
-        choices=["oracle", "worker", "worker_v3_7b", "worker_v3_14b", "worker_v4_14b"],
+        choices=["oracle", "worker", "worker_v3_7b", "worker_v3_14b", "worker_v4_14b", "worker_v5_14b"],
         default="oracle",
-        help="Choose model tier: oracle (14B), worker (7B v1/v2), worker_v3_7b, worker_v3_14b, or worker_v4_14b",
+        help="Choose model tier: oracle (14B), worker (7B v1/v2), worker_v3_7b, worker_v3_14b, worker_v4_14b, or worker_v5_14b",
     )
     parser.add_argument("--config", default="config.yaml", help="Path to config.yaml")
     parser.add_argument("--data_path", default=None, help="Path to SFT jsonl dataset")
     parser.add_argument("--output_dir", default=None, help="Output directory for checkpoints")
+    parser.add_argument("--layers_from_audit", default=None, help="Optional JSON report from audit_and_select_layers.py")
+    parser.add_argument("--assistant_only_loss", action="store_true", help="Mask non-assistant tokens (-100) during SFT loss")
+    parser.add_argument("--hide_edit_file", action="store_true", help="Strip edit_file tool definition from prompt tool schemas")
     parser.add_argument("--push_to_hub", action="store_true", help="Push to HuggingFace Hub")
     parser.add_argument("--hub_model_id", default=None, help="HF repo ID (e.g., nini1972/InvariantMind-14B)")
     return parser.parse_args()
@@ -220,15 +225,105 @@ def verify_hermes_tool_tokens_trainable(model, tokenizer) -> None:
         )
 
 
-def format_chat_batch(batch, tokenizer, include_tools: bool = True):
+def normalize_qwen3_think_blocks(rendered: str) -> str:
+    """Collapse Qwen3's empty '<think>\\n\\n</think>\\n\\n<think>...' prefix into a single <think> block."""
+    if not isinstance(rendered, str):
+        return rendered
+    return re.sub(r"<think>\s*</think>\s*<think>", "<think>", rendered)
+
+
+def _find_subseq(seq: list[int], subseq: list[int], start: int = 0) -> int:
+    """Returns first index >= start where subseq matches inside seq, or -1."""
+    if not subseq or len(subseq) > len(seq):
+        return -1
+    end_limit = len(seq) - len(subseq) + 1
+    first = subseq[0]
+    for i in range(start, end_limit):
+        if seq[i] == first and seq[i : i + len(subseq)] == subseq:
+            return i
+    return -1
+
+
+class AssistantOnlyCollator:
+    """Data collator that masks system/user/tool_response tokens with -100 so loss trains only assistant turns."""
+
+    def __init__(self, tokenizer):
+        self.tokenizer = tokenizer
+        self.pad_token_id = getattr(tokenizer, "pad_token_id", None)
+        if self.pad_token_id is None:
+            self.pad_token_id = getattr(tokenizer, "eos_token_id", 0) or 0
+        self.assistant_header_ids = tokenizer.encode("<|im_start|>assistant\n", add_special_tokens=False)
+        self.assistant_header_alt_ids = tokenizer.encode("<|im_start|>assistant", add_special_tokens=False)
+        self.im_end_id = tokenizer.convert_tokens_to_ids("<|im_end|>")
+        if self.im_end_id is None or self.im_end_id < 0:
+            encoded_end = tokenizer.encode("<|im_end|>", add_special_tokens=False)
+            self.im_end_id = encoded_end[0] if encoded_end else None
+
+    def mask_sequence(self, input_ids: list[int]) -> list[int]:
+        """Returns labels list with -100 outside assistant completion spans (including trailing <|im_end|>)."""
+        labels = [-100] * len(input_ids)
+        header = self.assistant_header_ids
+        pos = 0
+        while pos < len(input_ids):
+            idx = _find_subseq(input_ids, header, pos)
+            used_header = header
+            if idx < 0 and self.assistant_header_alt_ids:
+                idx = _find_subseq(input_ids, self.assistant_header_alt_ids, pos)
+                used_header = self.assistant_header_alt_ids
+            if idx < 0:
+                break
+            body_start = idx + len(used_header)
+            end_idx = len(input_ids) - 1
+            if self.im_end_id is not None:
+                for k in range(body_start, len(input_ids)):
+                    if input_ids[k] == self.im_end_id:
+                        end_idx = k
+                        break
+            for k in range(body_start, min(end_idx + 1, len(input_ids))):
+                labels[k] = input_ids[k]
+            pos = end_idx + 1
+        return labels
+
+    def __call__(self, features: list[dict]) -> dict:
+        import torch
+
+        max_len = max(len(f["input_ids"]) for f in features)
+        batch_input_ids = []
+        batch_attention_mask = []
+        batch_labels = []
+        for f in features:
+            ids = list(f["input_ids"])
+            mask = list(f.get("attention_mask") or [1] * len(ids))
+            labels = self.mask_sequence(ids)
+            pad_len = max_len - len(ids)
+            if pad_len > 0:
+                ids = ids + [self.pad_token_id] * pad_len
+                mask = mask + [0] * pad_len
+                labels = labels + [-100] * pad_len
+            batch_input_ids.append(ids)
+            batch_attention_mask.append(mask)
+            batch_labels.append(labels)
+
+        return {
+            "input_ids": torch.tensor(batch_input_ids, dtype=torch.long),
+            "attention_mask": torch.tensor(batch_attention_mask, dtype=torch.long),
+            "labels": torch.tensor(batch_labels, dtype=torch.long),
+        }
+
+
+def format_chat_batch(batch, tokenizer, include_tools: bool = True, hide_edit_file: bool = False):
     """Formats a dataset batch with native OpenAI tool definitions and clean <|im_end|> termination."""
     texts = []
     worlds = batch.get("source_world") or ["world_a"] * len(batch["messages"])
     for msgs, w in zip(batch["messages"], worlds):
         kwargs = {"tokenize": False}
         if include_tools:
-            kwargs["tools"] = WORLD_B_TOOL_SCHEMAS if w == "world_b" else WORLD_A_TOOL_SCHEMAS
+            schemas = WORLD_B_TOOL_SCHEMAS if w == "world_b" else WORLD_A_TOOL_SCHEMAS
+            if hide_edit_file:
+                schemas = [s for s in schemas if (s.get("function") or {}).get("name") != "edit_file"]
+            kwargs["tools"] = schemas
         rendered = tokenizer.apply_chat_template(msgs, **kwargs).rstrip("\n")
+        rendered = normalize_qwen3_think_blocks(rendered)
         texts.append(rendered)
     return {"text": texts}
 
@@ -266,6 +361,9 @@ def main():
     elif args.tier == "worker":
         model_cfg = cfg["worker_model"]
         default_ds = cfg["datasets"]["sft_dataset"]
+    elif args.tier.startswith("worker_v5"):
+        model_cfg = cfg[args.tier]
+        default_ds = cfg["datasets"].get("sft_v5_dataset", cfg["datasets"]["sft_v4_dataset"])
     elif args.tier.startswith("worker_v4"):
         model_cfg = cfg[args.tier]
         default_ds = cfg["datasets"].get("sft_v4_dataset", cfg["datasets"]["sft_v3_dataset"])
@@ -277,7 +375,7 @@ def main():
     output_dir = args.output_dir or model_cfg["output_dir"]
     data_path = args.data_path or os.path.join(os.path.dirname(__file__), "..", "..", default_ds)
     max_seq_len = int(model_cfg["max_seq_length"])
-    is_v3_tier = args.tier.startswith(("worker_v3", "worker_v4"))
+    is_v3_tier = args.tier.startswith(("worker_v3", "worker_v4", "worker_v5"))
 
     print("=" * 60)
     print(f"🚀 Launching InvariantMind Training ({args.tier.upper()} Tier)")
@@ -320,15 +418,30 @@ def main():
         verify_hermes_tool_tokens_trainable(model, tokenizer)
     model = prepare_model_for_kbit_training(model)
 
-    # 4. LoRA Setup
-    peft_cfg = LoraConfig(
-        r=int(model_cfg.get("lora_r", cfg["peft"]["r"])),
-        lora_alpha=int(model_cfg.get("lora_alpha", cfg["peft"]["lora_alpha"])),
-        lora_dropout=cfg["peft"]["lora_dropout"],
-        bias="none",
-        task_type="CAUSAL_LM",
-        target_modules=cfg["peft"]["target_modules"],
-    )
+    # 4. LoRA Setup (optionally restricted to layers recommended by teacher-guided audit)
+    layers_to_transform = None
+    if args.layers_from_audit and os.path.exists(args.layers_from_audit):
+        with open(args.layers_from_audit, "r", encoding="utf-8") as af:
+            audit_report = json.load(af)
+        layers_to_transform = (
+            audit_report.get("recommended_layers")
+            or audit_report.get("recommended_layers_to_transform")
+        )
+        if layers_to_transform:
+            print(f"Selective-layer LoRA enabled from {args.layers_from_audit}: {layers_to_transform}")
+
+    lora_kwargs = {
+        "r": int(model_cfg.get("lora_r", cfg["peft"]["r"])),
+        "lora_alpha": int(model_cfg.get("lora_alpha", cfg["peft"]["lora_alpha"])),
+        "lora_dropout": cfg["peft"]["lora_dropout"],
+        "bias": "none",
+        "task_type": "CAUSAL_LM",
+        "target_modules": cfg["peft"]["target_modules"],
+    }
+    if layers_to_transform:
+        lora_kwargs["layers_to_transform"] = [int(i) for i in layers_to_transform]
+
+    peft_cfg = LoraConfig(**lora_kwargs)
     model = get_peft_model(model, peft_cfg)
     model.print_trainable_parameters()
 
@@ -343,13 +456,14 @@ def main():
     # so modern TRL SFTTrainer never double-applies the chat template.
     print("Formatting dialogue trajectories with aligned chat template + tool schemas...")
     drop_cols = list(train_data.column_names)
+    hide_edit_file = args.hide_edit_file or args.tier.startswith("worker_v5")
     train_data = train_data.map(
-        lambda b: format_chat_batch(b, tokenizer, include_tools=is_v3_tier),
+        lambda b: format_chat_batch(b, tokenizer, include_tools=is_v3_tier, hide_edit_file=hide_edit_file),
         batched=True,
         remove_columns=drop_cols,
     )
     eval_data = eval_data.map(
-        lambda b: format_chat_batch(b, tokenizer, include_tools=is_v3_tier),
+        lambda b: format_chat_batch(b, tokenizer, include_tools=is_v3_tier, hide_edit_file=hide_edit_file),
         batched=True,
         remove_columns=drop_cols,
     )
@@ -416,6 +530,11 @@ def main():
         sft_kwargs["tokenizer"] = tokenizer
     elif "processing_class" in sft_sig.parameters:
         sft_kwargs["processing_class"] = tokenizer
+
+    use_assistant_only_loss = args.assistant_only_loss or bool(model_cfg.get("assistant_only_loss", False))
+    if use_assistant_only_loss:
+        print("Enabling AssistantOnlyCollator (-100 mask on non-assistant tokens).")
+        sft_kwargs["data_collator"] = AssistantOnlyCollator(tokenizer)
 
     trainer = SFTTrainer(**sft_kwargs)
 

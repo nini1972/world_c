@@ -97,3 +97,52 @@ sys.exit(1)
     assert result.error_message is not None
     assert "multiprocessing.Pool" in result.error_message
     assert "exec()" in result.error_message
+
+
+def test_dispatcher_precreates_out_dir_and_harvests_artifact(tmp_path):
+    jobs_dir = str(tmp_path / "jobs")
+    dispatcher = ComputeDispatcher(base_jobs_dir=jobs_dir)
+
+    script_content = """
+with open("out/test_plot.png", "wb") as f:
+    f.write(b"\\x89PNG\\r\\n\\x1a\\n")
+print("Saved out/test_plot.png")
+"""
+    spec = JobSpec(
+        title="Out Dir Precreate Test",
+        lineage_author="test_agent",
+        script_content=script_content,
+        timeout_seconds=30,
+    )
+    job_id = dispatcher.submit(spec)
+    result = dispatcher.execute_sync(job_id)
+
+    assert result.status == JobStatus.COMPLETED
+    assert result.exit_code == 0
+    norm_arts = [a.replace("\\", "/") for a in result.artifacts_generated]
+    assert "out/test_plot.png" in norm_arts
+
+
+def test_dispatcher_filenotfound_error_guidance(tmp_path):
+    jobs_dir = str(tmp_path / "jobs")
+    dispatcher = ComputeDispatcher(base_jobs_dir=jobs_dir)
+
+    script_content = """
+with open("missing_dir/sub/data.txt", "w") as f:
+    f.write("hello")
+"""
+    spec = JobSpec(
+        title="Missing Subdir Test",
+        lineage_author="test_agent",
+        script_content=script_content,
+        timeout_seconds=30,
+    )
+    job_id = dispatcher.submit(spec)
+    result = dispatcher.execute_sync(job_id)
+
+    assert result.status == JobStatus.FAILED
+    assert result.exit_code != 0
+    assert result.error_message is not None
+    assert "FileNotFoundError" in result.error_message
+    assert "missing_dir/sub/data.txt" in result.error_message
+    assert "os.makedirs" in result.error_message
