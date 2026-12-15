@@ -107,6 +107,7 @@ def main():
         "bf16": torch.cuda.is_bf16_supported(),
         "save_strategy": "epoch",
         "gradient_checkpointing": True,
+        "report_to": "none",
         "beta": 0.1,
         "max_length": args.max_length,
         "max_prompt_length": args.max_prompt_length,
