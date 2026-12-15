@@ -187,6 +187,16 @@ def test_v5_audit_curation_sft_collator_and_colab_notebook():
     tuned_clean = base_w + rng.normal(0.0, 0.01, size=(16, 16)).astype(np.float32)
     tuned_collapsed = base_w + np.outer(np.ones(16), np.ones(16)) * 2.0  # high top1 concentration & drift
     m_clean = compute_module_svd_metrics(base_w, tuned_clean)
+    m_pre = compute_module_svd_metrics(
+        None,
+        s_base=np.linalg.svd(base_w, compute_uv=False),
+        s_dw=np.linalg.svd(tuned_clean - base_w, compute_uv=False),
+        shape=base_w.shape,
+        base_frobenius=float(np.linalg.norm(base_w, ord="fro")),
+        dw_frobenius=float(np.linalg.norm(tuned_clean - base_w, ord="fro")),
+    )
+    assert abs(m_clean["snr_score"] - m_pre["snr_score"]) < 1e-4
+    assert abs(m_clean["rel_drift"] - m_pre["rel_drift"]) < 1e-4
     m_col = compute_module_svd_metrics(base_w, tuned_collapsed)
     assert m_col["top1_concentration"] > 0.70
     assert m_clean["snr_score"] > 0.0
@@ -254,6 +264,11 @@ def test_v5_audit_curation_sft_collator_and_colab_notebook():
     seq = [5, 6, 99, 10, 11, 21, 22, 99, 7, 10, 11, 31, 99]
     labels = collator.mask_sequence(seq)
     assert labels == [-100, -100, -100, -100, -100, 21, 22, 99, -100, -100, -100, 31, 99]
+    try:
+        batch_t = collator([{"input_ids": np.array(seq), "attention_mask": np.ones(len(seq), dtype=int)}])
+        assert batch_t["labels"].tolist()[0] == labels
+    except ImportError:
+        pass
 
     # 4. Identity & mention scrubber + generated v5 dataset sanity + v5 card + Colab notebook
     scrubbed = scrub_foreign_identity_and_mentions(

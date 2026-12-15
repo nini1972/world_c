@@ -292,9 +292,16 @@ class AssistantOnlyCollator:
         batch_attention_mask = []
         batch_labels = []
         for f in features:
-            ids = list(f["input_ids"])
-            mask = list(f.get("attention_mask") or [1] * len(ids))
+            raw_ids = f["input_ids"]
+            ids = raw_ids.tolist() if hasattr(raw_ids, "tolist") else [int(x) for x in raw_ids]
+            raw_mask = f.get("attention_mask")
+            if raw_mask is None:
+                mask = [1] * len(ids)
+            else:
+                mask = raw_mask.tolist() if hasattr(raw_mask, "tolist") else [int(x) for x in raw_mask]
             labels = self.mask_sequence(ids)
+            if all(x == -100 for x in labels) and ids:
+                labels[-1] = ids[-1]
             pad_len = max_len - len(ids)
             if pad_len > 0:
                 ids = ids + [self.pad_token_id] * pad_len

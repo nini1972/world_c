@@ -97,36 +97,60 @@ FAILURE_PROBE_SUITE: List[Dict[str, str]] = [
 ]
 
 
-def compute_module_svd_metrics(w_base: np.ndarray, w_tuned: Optional[np.ndarray] = None) -> Dict[str, float]:
+def compute_module_svd_metrics(
+    w_base: Optional[np.ndarray],
+    w_tuned: Optional[np.ndarray] = None,
+    s_base: Optional[np.ndarray] = None,
+    s_dw: Optional[np.ndarray] = None,
+    shape: Optional[Tuple[int, int]] = None,
+    base_frobenius: Optional[float] = None,
+    dw_frobenius: Optional[float] = None,
+) -> Dict[str, float]:
     """Computes Marchenko-Pastur spectral SNR of base weights and SVD drift/rank metrics against tuned weights."""
-    wb = np.asarray(w_base, dtype=np.float32)
-    if wb.ndim != 2 or min(wb.shape) < 2:
-        raise ValueError(f"Expected 2D matrix with shape >= (2, 2), got {wb.shape}")
+    if s_base is None:
+        wb = np.asarray(w_base, dtype=np.float32)
+        if wb.ndim != 2 or min(wb.shape) < 2:
+            raise ValueError(f"Expected 2D matrix with shape >= (2, 2), got {wb.shape}")
+        s_base_arr = np.linalg.svd(wb, compute_uv=False)
+        m, n = wb.shape
+        base_frob = float(np.linalg.norm(wb, ord="fro"))
+    else:
+        s_base_arr = np.asarray(s_base, dtype=np.float64)
+        if shape is not None:
+            m, n = int(shape[0]), int(shape[1])
+        elif w_base is not None:
+            m, n = w_base.shape[:2]
+        else:
+            m = n = len(s_base_arr)
+        base_frob = float(base_frobenius) if base_frobenius is not None else float(np.sqrt(np.sum(s_base_arr ** 2)))
 
-    s_base = np.linalg.svd(wb, compute_uv=False)
-    m, n = wb.shape
     q = min(m, n) / float(max(m, n))
     # Empirical Marchenko-Pastur bulk edge scaled by median singular value
-    sigma_mp = float(np.median(s_base)) * (1.0 + math.sqrt(q))
-    total_energy = float(np.sum(s_base ** 2)) + 1e-12
-    signal_energy = float(np.sum((s_base[s_base > sigma_mp]) ** 2))
+    sigma_mp = float(np.median(s_base_arr)) * (1.0 + math.sqrt(q))
+    total_energy = float(np.sum(s_base_arr ** 2)) + 1e-12
+    signal_energy = float(np.sum((s_base_arr[s_base_arr > sigma_mp]) ** 2))
     snr_score = signal_energy / total_energy
 
     metrics: Dict[str, float] = {
-        "base_frobenius": float(np.linalg.norm(wb, ord="fro")),
+        "base_frobenius": base_frob,
         "snr_score": float(snr_score),
     }
 
-    if w_tuned is not None:
-        wt = np.asarray(w_tuned, dtype=np.float32)
-        if wt.shape != wb.shape:
-            raise ValueError(f"Shape mismatch: base {wb.shape} vs tuned {wt.shape}")
-        dw = wt - wb
-        dw_frob = float(np.linalg.norm(dw, ord="fro"))
-        s_dw = np.linalg.svd(dw, compute_uv=False)
-        dw_energy = float(np.sum(s_dw ** 2)) + 1e-12
-        top1_conc = float((s_dw[0] ** 2) / dw_energy) if len(s_dw) else 0.0
-        stable_rank = float(dw_energy / ((s_dw[0] ** 2) + 1e-12)) if len(s_dw) else 0.0
+    if s_dw is not None or w_tuned is not None:
+        if s_dw is None:
+            wt = np.asarray(w_tuned, dtype=np.float32)
+            wb_arr = np.asarray(w_base, dtype=np.float32)
+            if wt.shape != wb_arr.shape:
+                raise ValueError(f"Shape mismatch: base {wb_arr.shape} vs tuned {wt.shape}")
+            dw = wt - wb_arr
+            dw_frob = float(np.linalg.norm(dw, ord="fro"))
+            s_dw_arr = np.linalg.svd(dw, compute_uv=False)
+        else:
+            s_dw_arr = np.asarray(s_dw, dtype=np.float64)
+            dw_frob = float(dw_frobenius) if dw_frobenius is not None else float(np.sqrt(np.sum(s_dw_arr ** 2)))
+        dw_energy = float(np.sum(s_dw_arr ** 2)) + 1e-12
+        top1_conc = float((s_dw_arr[0] ** 2) / dw_energy) if len(s_dw_arr) else 0.0
+        stable_rank = float(dw_energy / ((s_dw_arr[0] ** 2) + 1e-12)) if len(s_dw_arr) else 0.0
         metrics["rel_drift"] = dw_frob / (metrics["base_frobenius"] + 1e-12)
         metrics["top1_concentration"] = top1_conc
         metrics["stable_rank"] = stable_rank
@@ -257,7 +281,8 @@ def run_layer_audit_hf(
     top_fraction: float = 0.70,
     freeze_overdrifted_z: float = 2.0,
 ) -> Dict[str, Any]:
-    """Loads BF16 checkpoints on CPU/GPU via transformers and computes per-layer SVD/SNR metrics."""
+    """Loads BF16 checkpoints on CPU and computes per-layer SVD/SNR metrics (accelerated on CUDA if available)."""
+    import gc
     import torch
     from transformers import AutoModelForCausalLM
 
@@ -275,9 +300,13 @@ def run_layer_audit_hf(
     base_params = dict(base.named_parameters())
     tuned_params = dict(tuned.named_parameters()) if tuned is not None else {}
 
+    use_cuda_svd = torch.cuda.is_available()
+    print(f"Computing per-layer SVD/SNR metrics (CUDA acceleration={'ON' if use_cuda_svd else 'OFF'})...")
+
     layer_re = re.compile(r"model\.layers\.(\d+)\.(.+)\.weight$")
     target_suffixes = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
     rows: List[Dict[str, Any]] = []
+    seen_layers = set()
     for name, p_base in base_params.items():
         m = layer_re.match(name)
         if not m:
@@ -286,16 +315,45 @@ def run_layer_audit_hf(
         mod_path = m.group(2)
         if not any(mod_path.endswith(suf) for suf in target_suffixes):
             continue
-        w_b = p_base.detach().float().numpy()
-        w_t = tuned_params[name].detach().float().numpy() if name in tuned_params else None
-        svd_m = compute_module_svd_metrics(w_b, w_t)
+        if use_cuda_svd:
+            wb_t = p_base.detach().to("cuda", dtype=torch.float32)
+            s_base = torch.linalg.svdvals(wb_t).cpu().numpy()
+            base_frob = float(torch.linalg.matrix_norm(wb_t, ord="fro").item())
+            s_dw = None
+            dw_frob = None
+            if name in tuned_params:
+                wt_t = tuned_params[name].detach().to("cuda", dtype=torch.float32)
+                dw_t = wt_t - wb_t
+                s_dw = torch.linalg.svdvals(dw_t).cpu().numpy()
+                dw_frob = float(torch.linalg.matrix_norm(dw_t, ord="fro").item())
+                del wt_t, dw_t
+            del wb_t
+            svd_m = compute_module_svd_metrics(
+                None,
+                s_base=s_base,
+                s_dw=s_dw,
+                shape=tuple(p_base.shape),
+                base_frobenius=base_frob,
+                dw_frobenius=dw_frob,
+            )
+        else:
+            w_b = p_base.detach().float().numpy()
+            w_t = tuned_params[name].detach().float().numpy() if name in tuned_params else None
+            svd_m = compute_module_svd_metrics(w_b, w_t)
         svd_m["layer"] = layer_idx
         svd_m["module"] = mod_path
         rows.append(svd_m)
+        if layer_idx not in seen_layers:
+            seen_layers.add(layer_idx)
+            if len(seen_layers) % 10 == 0:
+                print(f"  Audited {len(seen_layers)} layers ({len(rows)} matrices)...")
 
     del base, base_params
     if tuned is not None:
         del tuned, tuned_params
+    gc.collect()
+    if use_cuda_svd:
+        torch.cuda.empty_cache()
 
     selection = select_target_layers(rows, top_fraction=top_fraction, freeze_overdrifted_z=freeze_overdrifted_z)
     selection["base_model"] = base_model_id
@@ -305,8 +363,17 @@ def run_layer_audit_hf(
 
 def run_probe_evaluation_hf(model_id: str, max_new_tokens: int = 512) -> Dict[str, Any]:
     """Runs FAILURE_PROBE_SUITE through a causal LM checkpoint and scores behavioral reliability."""
+    import gc
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    try:
+        from model_forge.training.train_sft import WORLD_A_TOOL_SCHEMAS, WORLD_B_TOOL_SCHEMAS
+    except ImportError:
+        from train_sft import WORLD_A_TOOL_SCHEMAS, WORLD_B_TOOL_SCHEMAS
+
+    tools_a = [s for s in WORLD_A_TOOL_SCHEMAS if (s.get("function") or {}).get("name") != "edit_file"]
+    tools_b = [s for s in WORLD_B_TOOL_SCHEMAS if (s.get("function") or {}).get("name") != "edit_file"]
 
     tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
     model = AutoModelForCausalLM.from_pretrained(
@@ -319,7 +386,13 @@ def run_probe_evaluation_hf(model_id: str, max_new_tokens: int = 512) -> Dict[st
             {"role": "system", "content": "You are InvariantMind, an autonomous computational scientist. Think concisely inside <think>...</think> and emit a valid <tool_call>."},
             {"role": "user", "content": probe["prompt"]},
         ]
-        prompt_str = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        probe_tools = tools_b if probe.get("world") == "world_b" else tools_a
+        prompt_str = tok.apply_chat_template(
+            msgs,
+            tools=probe_tools,
+            tokenize=False,
+            add_generation_prompt=True,
+        )
         inputs = tok(prompt_str, return_tensors="pt").to(model.device)
         with torch.no_grad():
             out_ids = model.generate(
@@ -332,6 +405,11 @@ def run_probe_evaluation_hf(model_id: str, max_new_tokens: int = 512) -> Dict[st
         scored = score_probe_completion(probe["id"], gen_text)
         scored["preview"] = gen_text[:300]
         results.append(scored)
+
+    del model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     pass_count = sum(1 for r in results if r["passed"])
     return {
