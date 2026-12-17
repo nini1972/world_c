@@ -138,21 +138,21 @@ for s in tracker.iter_sweep(slices, key_fn=lambda x: f"sigma_{x:.2f}"):
     arr = np.arange(10, dtype=float) * s
     tracker.save_stage(f"sigma_{s:.2f}", {"r_mean": arr, "sigma": float(s)})
     print(f"sigma={s:.2f} done", flush=True)
-    time.sleep(0.9)
+    time.sleep(2.5)
 
 all_res = tracker.get_all_stages()
 if len(all_res) == len(slices):
     tracker.export_npz("final_phase_diagram.npz")
     print("ALL STAGES COMPLETE!", flush=True)
 """
-        # Job 1: 2-second timeout -> finishes ~2 slices then times out gracefully
+        # Job 1: 5-second timeout -> finishes ~2 slices then times out gracefully
         spec1 = JobSpec(
             job_id="job_stage1",
             title="Kuramoto Phase Scan Stage 1",
             lineage_author="poolside_laguna",
             realm_source="world_a",
             script_content=script,
-            timeout_seconds=2,
+            timeout_seconds=5,
             stage_name="multi_stage_kuramoto",
         )
         dispatcher.submit(spec1)
@@ -167,7 +167,7 @@ if len(all_res) == len(slices):
             lineage_author="poolside_laguna",
             realm_source="world_a",
             script_content=script,
-            timeout_seconds=10,
+            timeout_seconds=20,
             stage_name="multi_stage_kuramoto",
             resume_from_job_id="job_stage1",
         )

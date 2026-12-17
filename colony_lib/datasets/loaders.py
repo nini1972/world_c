@@ -389,7 +389,7 @@ def _zscore(series: np.ndarray) -> np.ndarray:
     return (series - np.mean(series)) / std
 
 
-def load_dataset(name: str, as_dataframe: bool = False) -> Union[Dataset, Any]:
+def load_dataset(name: str, as_dataframe: bool = False, despike: bool = False) -> Union[Dataset, Any]:
     """
     Generic loader for empirical datasets by name.
 
@@ -401,17 +401,21 @@ def load_dataset(name: str, as_dataframe: bool = False) -> Union[Dataset, Any]:
     as_dataframe : bool, default False
         If True and pandas is available, returns a pandas.DataFrame.
         Otherwise returns a Dataset dataclass container.
+    despike : bool, default False
+        If True (currently supported for 'neural_eeg'), linearly interpolates
+        known hardware ADC packet-glitch rows across physical signal channels.
 
     Returns
     -------
     Dataset or pandas.DataFrame
     """
     name_clean = name.strip().lower()
+    if name_clean == "neural_eeg":
+        return load_neural_eeg(as_dataframe=as_dataframe, despike=despike)
     loaders = {
         "solar_sunspots": load_solar_sunspots,
         "climate_enso": load_climate_enso,
         "climate_temperatures": load_climate_temperatures,
-        "neural_eeg": load_neural_eeg,
         "lynx_hare": load_lynx_hare,
         "power_grid_ieee": load_power_grid_ieee,
         "belousov_zhabotinsky": load_belousov_zhabotinsky,
@@ -533,26 +537,60 @@ def load_climate_temperatures(as_dataframe: bool = False) -> Union[Dataset, Any]
     )
 
 
-def load_neural_eeg(as_dataframe: bool = False) -> Union[Dataset, Any]:
+NEURAL_EEG_ADC_GLITCH_INDICES = (898, 10386, 11509, 13179)
+
+
+def _despike_rows_linear(arr: np.ndarray, col_indices: List[int], bad_indices: List[int]) -> np.ndarray:
+    """Linearly interpolates corrupted rows across specified column indices without modifying the source array."""
+    out = arr.astype(float, copy=True)
+    n_rows = out.shape[0]
+    bad = np.array(sorted({idx for idx in bad_indices if 0 <= idx < n_rows}), dtype=int)
+    if bad.size == 0:
+        return out
+    all_idx = np.arange(n_rows, dtype=float)
+    good_mask = np.ones(n_rows, dtype=bool)
+    good_mask[bad] = False
+    good_idx = all_idx[good_mask]
+    for c_idx in col_indices:
+        out[bad, c_idx] = np.interp(bad.astype(float), good_idx, out[good_mask, c_idx])
+    return out
+
+
+def load_neural_eeg(as_dataframe: bool = False, despike: bool = False) -> Union[Dataset, Any]:
     """
     Loads 14-channel cortical scalp EEG at 128 Hz (UCI Machine Learning Repository).
     Captures macroscopic neural population synchronization and collective phase transitions.
+
+    Pass `despike=True` to linearly interpolate the 4 documented multi-channel ADC packet
+    glitch rows [898, 10386, 11509, 13179] across all 14 EEG channels while keeping raw default
+    loads bit-identical.
     """
-    meta = get_dataset_info("neural_eeg")
+    meta = dict(get_dataset_info("neural_eeg"))
+    meta["despiked"] = bool(despike)
+    glitch_indices = list(meta.get("known_adc_glitch_indices", NEURAL_EEG_ADC_GLITCH_INDICES))
     filepath = os.path.join(DATASETS_DIR, meta["filename"])
     raw = _load_csv_raw(filepath)
 
     if hasattr(raw, "to_numpy"):
-        df = raw
+        df = raw.copy() if despike else raw
+        columns = list(df.columns)
+        if despike:
+            sig_cols = [c for c in meta.get("signal_columns", columns) if c in df.columns]
+            col_indices = [columns.index(c) for c in sig_cols]
+            cleaned = _despike_rows_linear(df.to_numpy(dtype=float), col_indices, glitch_indices)
+            for c, c_idx in zip(sig_cols, col_indices):
+                df[c] = cleaned[:, c_idx]
         if as_dataframe:
             return df
-        columns = list(df.columns)
         primary = df["AF3"].to_numpy(dtype=float)
         data = df.to_numpy(dtype=float)
     else:
         headers, rows = raw
         columns = headers
         arr = np.array(rows, dtype=float)
+        if despike:
+            sig_cols = [c for c in meta.get("signal_columns", columns) if c in columns]
+            arr = _despike_rows_linear(arr, [columns.index(c) for c in sig_cols], glitch_indices)
         primary = arr[:, columns.index("AF3")]
         data = arr
 

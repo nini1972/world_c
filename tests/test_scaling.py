@@ -137,3 +137,28 @@ def test_falsification_certificate():
     assert cert["claim_id"] == "HYP-KURAMOTO-ESCAPE-001"
     assert cert["verdict"] == "RATE_LAW_RELAXATION_ARTIFACT"
     assert len(cert["provenance_hash"]) == 64
+
+
+def test_extract_finite_horizon_scaling_eta_and_quality_guards():
+    # 1. Clean true transition includes eta contamination diagnostics
+    horizons = np.array([20.0, 50.0, 100.0, 200.0, 500.0, 1000.0])
+    observables = 2.15 + 10.0 * (horizons ** -0.5)
+    res_true = extract_finite_horizon_scaling(horizons, observables)
+    assert res_true["verdict"] == "TRUE_ASYMPTOTIC_TRANSITION"
+    assert res_true["alpha_bound_pinned"] is False
+    assert res_true["low_r_squared"] is False
+    assert res_true["eta_at_min_horizon"] > res_true["eta_at_max_horizon"] > 0.0
+    assert np.isclose(res_true["eta_at_max_horizon"], 10.0 * (1000.0 ** -0.5) / 2.15, rtol=0.05)
+
+    # 2. High-uncertainty fit with K_inf >> zero_threshold should not blame proximity to threshold
+    obs_noisy_high = np.array([1.2, 4.8, 0.9, 5.5, 2.2, 4.1])
+    res_uncertain = extract_finite_horizon_scaling(horizons, obs_noisy_high)
+    assert res_uncertain["verdict"] == "MARGINAL_HORIZON_SENSITIVITY"
+    assert "close to threshold" not in res_uncertain["explanation"].lower()
+
+    # 3. Bound-pinned low-R^2 curve (e.g. alpha -> 5.0, R^2 < 0.5) is downgraded from TRUE
+    obs_bad = np.array([1.72, 2.35, 1.98, 2.18, 2.11, 2.10])
+    res_bad = extract_finite_horizon_scaling(horizons, obs_bad)
+    assert res_bad["verdict"] == "MARGINAL_HORIZON_SENSITIVITY"
+    assert (res_bad["low_r_squared"] or res_bad["alpha_bound_pinned"]) is True
+    assert len(res_bad["fit_warnings"]) >= 1

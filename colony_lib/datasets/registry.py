@@ -107,11 +107,14 @@ DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
         "primary_signal": "AF3",
         "canonical_topology": "eeg-10-20",
         "topology_source": "Oostenveld & Praamstra (2001), Clin Neurophysiol 112(4):713-719 (14-channel Emotiv 10-20 spherical coordinates, 50 deg geodesic threshold -> 22 edges)",
+        "known_adc_glitch_indices": [898, 10386, 11509, 13179],
         "physical_system": "Macroscopic Neural Population Synchronization",
         "description": (
             "Synchronized 14-channel electroencephalogram recording of human cortical activity "
             "spanning frontal, temporal, parietal, and occipital lobes. "
-            "Features neural rhythms, eye state transitions, and spatial coherence across brain regions."
+            "Features neural rhythms, eye state transitions, and spatial coherence across brain regions. "
+            "Note: raw CSV contains 4 synchronized multi-channel ADC packet glitches at sample indices "
+            "[898, 10386, 11509, 13179] (pass despike=True to load_neural_eeg/load_dataset to interpolate them)."
         ),
         "recommended_probes": [
             "Spatial Synchronization & Kuramoto Order Parameter",

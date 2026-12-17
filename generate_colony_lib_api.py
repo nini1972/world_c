@@ -54,7 +54,8 @@ def _first_doc_line(obj: Any) -> str:
 RETURN_NOTES: Dict[str, str] = {
     # datasets
     "list_datasets": "list[str] — `['solar_sunspots', 'climate_enso', 'climate_temperatures', 'neural_eeg', 'lynx_hare', 'power_grid_ieee', 'belousov_zhabotinsky']`",
-    "load_dataset": "`Dataset` container (`.primary_signal` 1D, `.normalized` 1D z-score, `.time` 1D, `.fs`/`.sampling_rate` float, `.signal_columns` list[str], `.signal_matrix()` 2D `(N, C)`, `.channel_data()` dict `{ch: 1D ndarray}`, `.data` raw 2D; `np.asarray(ds)` -> 1D `primary_signal`)",
+    "load_dataset": "`Dataset` container (supports `despike=True` for `'neural_eeg'`; `.primary_signal` 1D, `.normalized` 1D z-score, `.time` 1D, `.fs`/`.sampling_rate` float, `.signal_columns` list[str], `.signal_matrix()` 2D `(N, C)`, `.channel_data()` dict `{ch: 1D ndarray}`, `.data` raw 2D; `np.asarray(ds)` -> 1D `primary_signal`)",
+    "load_neural_eeg": "`Dataset` container (pass `despike=True` to linearly interpolate the 4 documented multi-channel ADC packet glitches at rows `[898, 10386, 11509, 13179]`)",
     "get_dataset_info": "dict of dataset metadata",
     "get_all_dataset_metadata": "dict `{dataset_name: metadata_dict}`",
     # persistence
@@ -132,7 +133,7 @@ RETURN_NOTES: Dict[str, str] = {
     # scaling / scaling_analysis
     "TrajectorySummary": "O(1)-memory streaming accumulator (`.update(x)`, `.update_batch(arr)`, `.autocorrelation() -> dict`, `.quantiles() -> dict`, `.to_dict() -> {'n_steps','mean','variance','std','skewness','excess_kurtosis','min','max','min_timestep','max_timestep','autocorrelation','quantiles'}`)",
     "extract_finite_size_scaling": "dict `{'success', 'asymptotic_limit', 'asymptotic_limit_stderr', 'prefactor', 'prefactor_stderr', 'scaling_exponent', 'scaling_exponent_stderr', 'r_squared', 'residuals_norm', 'fitted_curve', 'sizes', 'observables'}`",
-    "extract_finite_horizon_scaling": "dict (same keys as `extract_finite_size_scaling` + `'verdict'`, `'explanation'`, `'crossover_timescale_t_star'`)",
+    "extract_finite_horizon_scaling": "dict (same keys as `extract_finite_size_scaling` + `'verdict'`, `'explanation'`, `'crossover_timescale_t_star'`, `'eta_at_min_horizon'`, `'eta_at_max_horizon'`, `'alpha_bound_pinned'`, `'low_r_squared'`, `'fit_warnings'`)",
     "falsification_certificate": "dict with SHA-256 verification hash and horizon metadata",
     "fit_scaling_law": "dict `{'beta', 'a', 'prefactor', 'r_squared', 'success', 'form', 'covariance', ...}`",
     "scaling_collapse": "**2-tuple `(x_scaled, y_scaled)`** (`CollapsedResult`, also supports `res['x']`, `res['y']`); requires BOTH `x_data` and `y_data`",
@@ -207,6 +208,9 @@ def build_markdown() -> str:
         "16. **Connected-graph guard for Kuramoto FSS & PSD Schur-complement rule for Kron reduction:**",
         "   - Sparse random graphs (`generate_topology('erdos-renyi', N, p=...)`) can be disconnected (`spectral_gap(A) == 0.0`), causing susceptibility-peak or `r = 0.5` onset searches to diverge (`K_c -> inf`) and hit the `1800s` World C timeout. Always verify `spectral_gap(A) > 1e-8` (or resample / extract the giant component) before sweeping `K`.",
         "   - When Kron-reducing a combinatorial graph Laplacian `L = D - A` (`D_ii > 0`, `L_ij <= 0` for `i != j`) onto observed boundary nodes `B` by eliminating interior nodes `I`, the Schur complement `L_red = L_BB - L_BI @ np.linalg.solve(L_II, L_IB)` is **always symmetric positive-semidefinite** (`evals >= 0`, `evals[0] == 0`, off-diagonals `<= 0`). Negative eigenvalues in `L_red` indicate an inverted-sign bug in `L` (e.g. `-D + A`), NOT physical anti-diffusive modes.",
+        "17. **`neural_eeg` 4 ADC packet glitches & `extract_finite_horizon_scaling` contamination `eta`:**",
+        "   - Raw `neural_eeg.csv` contains 4 synchronized multi-channel headset packet glitches at indices `[898, 10386, 11509, 13179]` (inflating raw `std` 100-286x). Call `load_neural_eeg(despike=True)` or `load_dataset('neural_eeg', despike=True)` for clean interpolated channels, or read `ds.metadata['known_adc_glitch_indices']`.",
+        "   - `extract_finite_horizon_scaling(horizons, observables)['verdict']` tests whether `K_inf > 0`; always also check `eta_at_max_horizon`, `r_squared`, `alpha_bound_pinned`, `low_r_squared`, and `fit_warnings` before claiming finite-horizon convergence.",
         "",
         "---",
         "",

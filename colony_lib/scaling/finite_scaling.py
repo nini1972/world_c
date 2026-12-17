@@ -115,10 +115,15 @@ def extract_finite_horizon_scaling(
     Discriminates true thermodynamic phase transitions from finite-horizon relaxation artifacts.
 
     Fits K_app(T) = K_inf + C * T^(-alpha).
-    - If K_inf > 2 * stderr and K_inf > zero_threshold:
+    - If K_inf > 2 * stderr, K_inf > zero_threshold, and fit quality is reliable:
         VERDICT: TRUE_ASYMPTOTIC_TRANSITION (persists as T -> inf).
-    - If K_inf is statistically consistent with 0 and alpha ~ 1.0 (or > 0):
+    - If K_inf is statistically consistent with 0, alpha ~ 1.0 (or > 0), and fit quality is reliable:
         VERDICT: RATE_LAW_RELAXATION_ARTIFACT (K_app(T) ~ C/T is merely a transient relaxation rate).
+    - Otherwise (near threshold, high stderr uncertainty, low R^2, or bound-pinned alpha):
+        VERDICT: MARGINAL_HORIZON_SENSITIVITY.
+
+    Note: `verdict` tests asymptote existence (`K_inf > 0`), whereas `eta_at_min_horizon` and
+    `eta_at_max_horizon` measure normalized finite-horizon contamination `|C * T^(-alpha)| / |K_inf|`.
 
     Parameters
     ----------
@@ -132,7 +137,8 @@ def extract_finite_horizon_scaling(
     Returns
     -------
     dict
-        Scaling parameters, verdict, and crossover timescale T_star.
+        Scaling parameters, verdict, explanation, crossover_timescale_t_star,
+        eta_at_min_horizon, eta_at_max_horizon, alpha_bound_pinned, low_r_squared, and fit_warnings.
     """
     fit = extract_finite_size_scaling(horizons, observables)
     if not fit.get("success", False):
@@ -140,12 +146,54 @@ def extract_finite_horizon_scaling(
             "success": False,
             "verdict": "INCONCLUSIVE_FIT_FAILED",
             "error": fit.get("error", "Unknown error"),
+            "eta_at_min_horizon": float("nan"),
+            "eta_at_max_horizon": float("nan"),
+            "alpha_bound_pinned": False,
+            "low_r_squared": False,
+            "fit_warnings": ["Nonlinear scaling fit failed to converge."],
         }
+
+    H = np.asarray(horizons, dtype=float)
+    t_min = float(np.min(H))
+    t_max = float(np.max(H))
 
     k_inf = fit["asymptotic_limit"]
     k_inf_err = fit.get("asymptotic_limit_stderr", 0.0)
     alpha = fit["scaling_exponent"]
     c_prefactor = fit["prefactor"]
+    r_squared = float(fit.get("r_squared", 0.0))
+    residuals_norm = float(fit.get("residuals_norm", 0.0))
+
+    # Finite-horizon contamination eta(T) = |C * T^(-alpha)| / |K_inf|
+    if abs(k_inf) > 1e-12:
+        eta_at_min_horizon = float(abs(c_prefactor) * (t_min ** (-alpha)) / abs(k_inf))
+        eta_at_max_horizon = float(abs(c_prefactor) * (t_max ** (-alpha)) / abs(k_inf))
+    elif abs(c_prefactor) > 1e-12:
+        eta_at_min_horizon = float("inf")
+        eta_at_max_horizon = float("inf")
+    else:
+        eta_at_min_horizon = 0.0
+        eta_at_max_horizon = 0.0
+
+    # Guard flat/noiseless converged curves where SS_tot ~ 0 can deflate R^2 or make alpha arbitrary
+    is_flat_converged = residuals_norm <= 1e-4 * max(abs(k_inf), 1.0)
+    alpha_bound_pinned = bool((alpha >= 4.99 or alpha <= 0.0105) and not is_flat_converged and abs(c_prefactor) > 1e-8)
+    low_r_squared = bool((r_squared < 0.50) and not is_flat_converged)
+    fit_unreliable = bool(low_r_squared or (alpha_bound_pinned and r_squared < 0.85))
+
+    fit_warnings: List[str] = []
+    if alpha_bound_pinned:
+        fit_warnings.append(
+            f"Scaling exponent alpha={alpha:.3f} is pinned near parameter bounds [0.01, 5.0]."
+        )
+    if low_r_squared:
+        fit_warnings.append(
+            f"Low goodness-of-fit r_squared={r_squared:.4f} (< 0.50); power-law asymptote is poorly constrained."
+        )
+    if eta_at_max_horizon > 0.20 and k_inf > zero_threshold and np.isfinite(eta_at_max_horizon):
+        fit_warnings.append(
+            f"Residual finite-horizon contamination eta(T_max={t_max:g})={eta_at_max_horizon:.3f} (> 0.20)."
+        )
 
     # Significance check: is K_inf strictly greater than 0?
     is_positive = (k_inf - 2.0 * k_inf_err) > zero_threshold
@@ -153,38 +201,58 @@ def extract_finite_horizon_scaling(
     # Check if rate law K ~ C/T (alpha approx 1)
     is_rate_law = abs(alpha - 1.0) < 0.35 and (k_inf <= zero_threshold or (k_inf - 2.0 * k_inf_err) <= 0.0)
 
-    if is_positive:
+    if is_positive and not fit_unreliable:
         verdict = "TRUE_ASYMPTOTIC_TRANSITION"
-        explanation = (
-            f"The observable converges to a non-zero asymptotic value K_inf = {k_inf:.4f} "
-            f"(+/- {k_inf_err:.4f}) with scaling exponent alpha = {alpha:.3f}. "
-            f"The phenomenon persists into infinite horizon."
-        )
         # 95% convergence timescale: |C * T^(-alpha)| <= 0.05 * K_inf
         if abs(c_prefactor) > 1e-12 and k_inf > 1e-12:
             t_star = float(np.power(abs(c_prefactor) / (0.05 * k_inf), 1.0 / max(alpha, 0.05)))
         else:
             t_star = 0.0
-    elif is_rate_law or (k_inf <= zero_threshold and (k_inf - 2.0 * k_inf_err) <= 0.0):
+        explanation = (
+            f"Asymptote exists: K_inf = {k_inf:.4f} (+/- {k_inf_err:.4f}), "
+            f"alpha = {alpha:.3f}, R^2 = {r_squared:.4f}. "
+            f"Finite-horizon contamination eta(T_min={t_min:g}) = {eta_at_min_horizon:.3f}, "
+            f"eta(T_max={t_max:g}) = {eta_at_max_horizon:.3f} (t_star = {t_star:.2f})."
+        )
+    elif (is_rate_law or (k_inf <= zero_threshold and (k_inf - 2.0 * k_inf_err) <= 0.0)) and not fit_unreliable:
         verdict = "RATE_LAW_RELAXATION_ARTIFACT"
         explanation = (
-            f"The apparent transition decays asymptotically to 0 (K_inf = {k_inf:.4f} +/- {k_inf_err:.4f}) "
-            f"with decay exponent alpha = {alpha:.3f}. The apparent transition is an artifact "
-            f"of finite observation horizon T, obeying the rate law K_app(T) ~ {c_prefactor:.3f} / T^{alpha:.2f}."
+            f"The apparent transition decays asymptotically to 0 (K_inf = {k_inf:.4f} +/- {k_inf_err:.4f}, "
+            f"R^2 = {r_squared:.4f}) with decay exponent alpha = {alpha:.3f}. "
+            f"Obeys rate law K_app(T) ~ {c_prefactor:.3f} / T^{alpha:.2f}."
         )
         t_star = float("inf")
     else:
         verdict = "MARGINAL_HORIZON_SENSITIVITY"
-        explanation = (
-            f"K_inf = {k_inf:.4f} is close to threshold ({zero_threshold}). "
-            f"Longer simulation horizons (T > {max(horizons)*10:.0f}) are required to resolve the tail."
-        )
-        t_star = float(max(horizons) * 5.0)
+        t_star = float(t_max * 5.0)
+        if fit_unreliable:
+            explanation = (
+                f"Marginal / unreliable scaling fit (K_inf = {k_inf:.4f} +/- {k_inf_err:.4f}, "
+                f"alpha = {alpha:.3f}, R^2 = {r_squared:.4f}): {' '.join(fit_warnings)} "
+                f"Longer horizons or denser sampling required."
+            )
+        elif abs(k_inf) > 2.0 * zero_threshold and k_inf_err > 0.25 * abs(k_inf):
+            explanation = (
+                f"High asymptotic fit uncertainty: K_inf = {k_inf:.4f} +/- {k_inf_err:.4f} "
+                f"(K_inf - 2*stderr = {k_inf - 2.0 * k_inf_err:.4f} <= threshold {zero_threshold}, "
+                f"R^2 = {r_squared:.4f}). Longer simulation horizons (T > {t_max*10:.0f}) needed."
+            )
+        else:
+            explanation = (
+                f"K_inf = {k_inf:.4f} (+/- {k_inf_err:.4f}) is within uncertainty of threshold "
+                f"({zero_threshold}), R^2 = {r_squared:.4f}. Longer simulation horizons "
+                f"(T > {t_max*10:.0f}) are required to resolve the tail."
+            )
 
     res = dict(fit)
     res["verdict"] = verdict
     res["explanation"] = explanation
     res["crossover_timescale_t_star"] = t_star
+    res["eta_at_min_horizon"] = eta_at_min_horizon
+    res["eta_at_max_horizon"] = eta_at_max_horizon
+    res["alpha_bound_pinned"] = alpha_bound_pinned
+    res["low_r_squared"] = low_r_squared
+    res["fit_warnings"] = fit_warnings
     return res
 
 

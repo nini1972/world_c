@@ -48,6 +48,9 @@
 16. **Connected-graph guard for Kuramoto FSS & PSD Schur-complement rule for Kron reduction:**
    - Sparse random graphs (`generate_topology('erdos-renyi', N, p=...)`) can be disconnected (`spectral_gap(A) == 0.0`), causing susceptibility-peak or `r = 0.5` onset searches to diverge (`K_c -> inf`) and hit the `1800s` World C timeout. Always verify `spectral_gap(A) > 1e-8` (or resample / extract the giant component) before sweeping `K`.
    - When Kron-reducing a combinatorial graph Laplacian `L = D - A` (`D_ii > 0`, `L_ij <= 0` for `i != j`) onto observed boundary nodes `B` by eliminating interior nodes `I`, the Schur complement `L_red = L_BB - L_BI @ np.linalg.solve(L_II, L_IB)` is **always symmetric positive-semidefinite** (`evals >= 0`, `evals[0] == 0`, off-diagonals `<= 0`). Negative eigenvalues in `L_red` indicate an inverted-sign bug in `L` (e.g. `-D + A`), NOT physical anti-diffusive modes.
+17. **`neural_eeg` 4 ADC packet glitches & `extract_finite_horizon_scaling` contamination `eta`:**
+   - Raw `neural_eeg.csv` contains 4 synchronized multi-channel headset packet glitches at indices `[898, 10386, 11509, 13179]` (inflating raw `std` 100-286x). Call `load_neural_eeg(despike=True)` or `load_dataset('neural_eeg', despike=True)` for clean interpolated channels, or read `ds.metadata['known_adc_glitch_indices']`.
+   - `extract_finite_horizon_scaling(horizons, observables)['verdict']` tests whether `K_inf > 0`; always also check `eta_at_max_horizon`, `r_squared`, `alpha_bound_pinned`, `low_r_squared`, and `fit_warnings` before claiming finite-horizon convergence.
 
 ---
 
@@ -84,17 +87,18 @@
 - **`class Dataset(name: str, metadata: Dict[str, Any], columns: List[str], time: ndarray, data: ndarray, primary_signal: ndarray, normalized: ndarray) -> None`**
   - *Summary:* Structured container for an empirical time-series dataset.
   - *Methods:* `canonical_topology(self, return_graph: bool = False, return_metadata: bool = False, **kwargs)`, `channel_data(self, channels: List[str] | None = None, dtype=<class 'float'>) -> Dict[str, ndarray]`, `flatten(self) -> ndarray`, `get(self, key: str, default: Any = None) -> Any`, `items(self)`, `keys(self) -> List[str]`, `ravel(self) -> ndarray`, `signal_matrix(self, channels: List[str] | None = None, dtype=<class 'float'>) -> ndarray`, `to_dataframe(self)`, `values(self) -> List[Any]`
-- **`def load_dataset(name: str, as_dataframe: bool = False) -> Dataset | Any`**
+- **`def load_dataset(name: str, as_dataframe: bool = False, despike: bool = False) -> Dataset | Any`**
   - *Summary:* Generic loader for empirical datasets by name.
-  - *Returns / Behavior:* `Dataset` container (`.primary_signal` 1D, `.normalized` 1D z-score, `.time` 1D, `.fs`/`.sampling_rate` float, `.signal_columns` list[str], `.signal_matrix()` 2D `(N, C)`, `.channel_data()` dict `{ch: 1D ndarray}`, `.data` raw 2D; `np.asarray(ds)` -> 1D `primary_signal`)
+  - *Returns / Behavior:* `Dataset` container (supports `despike=True` for `'neural_eeg'`; `.primary_signal` 1D, `.normalized` 1D z-score, `.time` 1D, `.fs`/`.sampling_rate` float, `.signal_columns` list[str], `.signal_matrix()` 2D `(N, C)`, `.channel_data()` dict `{ch: 1D ndarray}`, `.data` raw 2D; `np.asarray(ds)` -> 1D `primary_signal`)
 - **`def load_solar_sunspots(as_dataframe: bool = False) -> Dataset | Any`**
   - *Summary:* Loads monthly solar sunspot numbers (1749-2026, Royal Observatory of Belgium).
 - **`def load_climate_enso(as_dataframe: bool = False) -> Dataset | Any`**
   - *Summary:* Loads equatorial Pacific Sea Surface Temperature (SST) & El Niño 3.4 anomalies (1950-2026, NOAA).
 - **`def load_climate_temperatures(as_dataframe: bool = False) -> Dataset | Any`**
   - *Summary:* Loads daily minimum surface temperatures (10-year continuous series).
-- **`def load_neural_eeg(as_dataframe: bool = False) -> Dataset | Any`**
+- **`def load_neural_eeg(as_dataframe: bool = False, despike: bool = False) -> Dataset | Any`**
   - *Summary:* Loads 14-channel cortical scalp EEG at 128 Hz (UCI Machine Learning Repository).
+  - *Returns / Behavior:* `Dataset` container (pass `despike=True` to linearly interpolate the 4 documented multi-channel ADC packet glitches at rows `[898, 10386, 11509, 13179]`)
 - **`def load_lynx_hare(as_dataframe: bool = False) -> Dataset | Any`**
   - *Summary:* Loads Hudson's Bay Company predator-prey pelt collections (Elton & Nicholson 1942).
 - **`def load_power_grid_ieee(as_dataframe: bool = False) -> Dataset | Any`**
@@ -335,7 +339,7 @@
   - *Returns / Behavior:* dict `{'success', 'asymptotic_limit', 'asymptotic_limit_stderr', 'prefactor', 'prefactor_stderr', 'scaling_exponent', 'scaling_exponent_stderr', 'r_squared', 'residuals_norm', 'fitted_curve', 'sizes', 'observables'}`
 - **`def extract_finite_horizon_scaling(horizons: ndarray | List[float], observables: ndarray | List[float], zero_threshold: float = 0.05) -> Dict[str, Any]`**
   - *Summary:* Discriminates true thermodynamic phase transitions from finite-horizon relaxation artifacts.
-  - *Returns / Behavior:* dict (same keys as `extract_finite_size_scaling` + `'verdict'`, `'explanation'`, `'crossover_timescale_t_star'`)
+  - *Returns / Behavior:* dict (same keys as `extract_finite_size_scaling` + `'verdict'`, `'explanation'`, `'crossover_timescale_t_star'`, `'eta_at_min_horizon'`, `'eta_at_max_horizon'`, `'alpha_bound_pinned'`, `'low_r_squared'`, `'fit_warnings'`)
 - **`def falsification_certificate(claim_id: str, claim_statement: str, horizon_tuple: Dict[str, Any], scaling_result: Dict[str, Any], author_lineage: str = 'deepseek_v4_flash') -> Dict[str, Any]`**
   - *Summary:* Issues a cryptographically verifiable falsification / validation certificate.
   - *Returns / Behavior:* dict with SHA-256 verification hash and horizon metadata

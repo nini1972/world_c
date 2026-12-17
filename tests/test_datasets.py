@@ -299,3 +299,29 @@ def test_dataset_canonical_topologies():
     with pytest.raises(ValueError):
         load_solar_sunspots().canonical_topology()
 
+
+def test_load_neural_eeg_despike_preserves_default_and_cleans_glitches():
+    raw_ds = load_neural_eeg()
+    assert raw_ds.metadata["despiked"] is False
+    assert raw_ds.metadata["known_adc_glitch_indices"] == [898, 10386, 11509, 13179]
+    assert np.std(raw_ds["AF3"]) > 2000.0
+    assert np.std(raw_ds["O1"]) > 4000.0
+
+    clean_ds = load_dataset("neural_eeg", despike=True)
+    assert clean_ds.metadata["despiked"] is True
+    assert len(clean_ds) == len(raw_ds) == 14980
+    assert np.std(clean_ds["AF3"]) < 60.0
+    assert np.std(clean_ds["O1"]) < 60.0
+    assert np.std(clean_ds["AF4"]) < 60.0
+    assert np.std(clean_ds["FC5"]) < 60.0
+    assert np.isclose(np.mean(clean_ds.normalized), 0.0, atol=1e-5)
+    assert np.isclose(np.std(clean_ds.normalized), 1.0, atol=1e-5)
+    # Non-glitch rows remain identical
+    assert np.allclose(clean_ds["AF3"][:898], raw_ds["AF3"][:898])
+    # eyeDetection label column stays untouched
+    assert np.array_equal(clean_ds["eyeDetection"], raw_ds["eyeDetection"])
+
+    clean_df = load_neural_eeg(as_dataframe=True, despike=True)
+    assert np.allclose(clean_df["AF3"].to_numpy(), clean_ds["AF3"])
+    assert np.allclose(clean_df["O1"].to_numpy(), clean_ds["O1"])
+
