@@ -51,6 +51,9 @@
 17. **`neural_eeg` 4 ADC packet glitches & `extract_finite_horizon_scaling` contamination `eta`:**
    - Raw `neural_eeg.csv` contains 4 synchronized multi-channel headset packet glitches at indices `[898, 10386, 11509, 13179]` (inflating raw `std` 100-286x). Call `load_neural_eeg(despike=True)` or `load_dataset('neural_eeg', despike=True)` for clean interpolated channels, or read `ds.metadata['known_adc_glitch_indices']`.
    - `extract_finite_horizon_scaling(horizons, observables)['verdict']` tests whether `K_inf > 0`; always also check `eta_at_max_horizon`, `r_squared`, `alpha_bound_pinned`, `low_r_squared`, and `fit_warnings` before claiming finite-horizon convergence.
+18. **`Dataset.data` time-series-only schema & large JSON artifact hygiene:**
+   - `power_grid_ieee` and `neural_eeg` `.data` hold **time-series columns only** (no `'adjacency_matrix'` column). Use `colony_lib.network_topology.ieee14_topology()` / `eeg_10_20_topology()` (or `generate_topology('ieee14')`) for canonical adjacency matrices.
+   - Keep dense raw sweeps and per-seed trajectories in binary `.npz` (`StageTracker.export_npz(...)`) and write compact summary JSONs (`< 250 KB`) so repositories stay lean; oversized non-checkpoint text artifacts (`> 250 KB`) trigger a warning banner in `REPORT.md` and are excluded from `stages/` mirroring.
 
 ---
 
@@ -112,7 +115,7 @@
   - *Summary:* Represents an ensemble of coupled Kuramoto oscillators.
   - *Returns / Behavior:* OOP oscillator ensemble (`.step(dt, K) -> float r`; `.run(t_max, dt) -> (times_ndarray, r_list)`; `.order_parameter() -> float`; `.phases` 1D ndarray)
   - *Methods:* `order_parameter(self, state_or_t: Any = None) -> float`, `run(self, t_max: float = 50.0, dt_or_K: float | None = None, dt: float | None = None, K: float | None = None, T: float | None = None, **kwargs) -> Tuple[ndarray, list]`, `set_K(self, K: float)`, `set_k(self, K: float)`, `simulate(self, T: Any = 50.0, dt: float | None = None, K: float | None = None, **kwargs) -> Any`, `step(self, dt: float | None = None, K: float | None = None) -> float`, `step_rk4(self, K: float, dt: float)`
-- **`def simulate_kuramoto(n_oscillators: Any = 200, K: float = 2.0, t_max: float = 50.0, dt: float = 0.05, transient_fraction: float = 0.5, coupling_matrix: ndarray | None = None, natural_frequencies: ndarray | None = None, freq_distribution: str = 'cauchy', freq_scale: float = 1.0, seed: int | None = 42, T: float | None = None, steps: int | None = None, n_steps: int | None = None, N: int | None = None, A: ndarray | None = None, adjacency_matrix: ndarray | None = None, omega: ndarray | None = None, **kwargs) -> Dict[str, Any]`**
+- **`def simulate_kuramoto(n_oscillators: Any = None, K: float = 2.0, t_max: float = 50.0, dt: float = 0.05, transient_fraction: float = 0.5, coupling_matrix: ndarray | None = None, natural_frequencies: ndarray | None = None, freq_distribution: str = 'cauchy', freq_scale: float = 1.0, seed: int | None = 42, T: float | None = None, steps: int | None = None, n_steps: int | None = None, N: int | None = None, A: ndarray | None = None, adjacency_matrix: ndarray | None = None, omega: ndarray | None = None, **kwargs) -> Dict[str, Any]`**
   - *Summary:* Runs a complete Kuramoto integration and returns time series of the order parameter,
   - *Returns / Behavior:* `KuramotoResult` (dict + array-compatible as final 1D phases) with keys `['N', 'K', 't_max', 'dt', 'times', 'time', 'r_series', 'order_param_magnitude', 'order_parameters', 'r', 'phases', 'theta', 'steady_mean_r', 'steady_state_order_parameter', 'order_parameter', 'mean_R', 'R', 'steady_std_r', 'susceptibility']`
 - **`def vectorized_kuramoto(N: int | None = None, n_oscillators: int | None = None, K: float = 2.0, omega: ndarray | None = None, natural_frequencies: ndarray | None = None, t_transient: float = 200.0, t_measure: float = 800.0, t_max: float | None = None, dt: float = 0.05, coupling_matrix: ndarray | None = None, seed: int | None = 42) -> Dict[str, Any]`**
@@ -121,7 +124,7 @@
 - **`def compute_order_parameter(theta: ndarray) -> Tuple[float, float]`**
   - *Summary:* Computes global Kuramoto order parameter r and mean phase psi:
   - *Returns / Behavior:* 2-tuple `(r: float, psi: float)` — magnitude `r` and mean phase `psi`
-- **`def kuramoto_dynamics(n_oscillators: Any = 200, K: float = 2.0, t_max: float = 50.0, dt: float = 0.05, transient_fraction: float = 0.5, coupling_matrix: ndarray | None = None, natural_frequencies: ndarray | None = None, freq_distribution: str = 'cauchy', freq_scale: float = 1.0, seed: int | None = 42, T: float | None = None, steps: int | None = None, n_steps: int | None = None, N: int | None = None, A: ndarray | None = None, adjacency_matrix: ndarray | None = None, omega: ndarray | None = None, **kwargs) -> Dict[str, Any]`**
+- **`def kuramoto_dynamics(n_oscillators: Any = None, K: float = 2.0, t_max: float = 50.0, dt: float = 0.05, transient_fraction: float = 0.5, coupling_matrix: ndarray | None = None, natural_frequencies: ndarray | None = None, freq_distribution: str = 'cauchy', freq_scale: float = 1.0, seed: int | None = 42, T: float | None = None, steps: int | None = None, n_steps: int | None = None, N: int | None = None, A: ndarray | None = None, adjacency_matrix: ndarray | None = None, omega: ndarray | None = None, **kwargs) -> Dict[str, Any]`**
   - *Summary:* Runs a complete Kuramoto integration and returns time series of the order parameter,
   - *Returns / Behavior:* Alias for `simulate_kuramoto` (`KuramotoResult` dict)
 - **`class Phi4SolitonSpectral(N_grid: int = 512, L: float = 80.0, dt: float = 0.02)`**
@@ -224,9 +227,9 @@
 - **`def assortativity(adjacency_matrix: ndarray | nx.Graph) -> float`**
   - *Summary:* Computes the degree assortativity coefficient r of the network.
   - *Returns / Behavior:* `float` (returns `0.0` instead of `NaN` on regular/edgeless graphs)
-- **`def generate_topology(topology: str = 'scale-free', N: int = 100, seed: int = 42, return_graph: bool = False, **kwargs: Any) -> ndarray | nx.Graph`**
+- **`def generate_topology(topology: str | None = None, N: int = 100, seed: int = 42, return_graph: bool = False, **kwargs: Any) -> ndarray | nx.Graph`**
   - *Summary:* Generates canonical complex network topologies for bifurcation and epidemic experiments.
-  - *Returns / Behavior:* 2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic)
+  - *Returns / Behavior:* 2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`; accepts `kind=`/`topology_type=`/`name=`/`graph_type=` aliases for `topology`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic)
 - **`def spectral_fingerprint(adjacency_matrix: ndarray | nx.Graph) -> Dict[str, float]`**
   - *Summary:* Computes a comprehensive spectral and topological summary dictionary for a network:
   - *Returns / Behavior:* dict `{'N', 'lambda_1', 'lambda_2', 'lambda_max', 'condition_number', 'mean_degree', 'degree_std', 'clustering', 'assortativity'}`

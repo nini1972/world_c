@@ -14,6 +14,9 @@ from typing import Dict, Any, List, Optional
 from .job_spec import JobSpec, JobStatus, JobResult
 
 
+MAX_STAGE_MIRROR_TEXT_BYTES = 250_000
+
+
 def _slugify_stage(text: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", str(text or "default_stage").strip())
     slug = re.sub(r"_+", "_", slug).strip("_.")
@@ -440,10 +443,19 @@ except Exception as err:
                         artifacts.append(rel_art)
                     # Mirror generated data/checkpoint artifacts into the persistent stage_dir if stage_name is set
                     if spec.stage_name and file.endswith((".npz", ".npy", ".json", ".csv", ".h5", ".hdf5", ".parquet")):
-                        try:
-                            shutil.copy2(os.path.join(root, file), os.path.join(stage_dir, file))
-                        except Exception:
-                            pass
+                        full_path = os.path.join(root, file)
+                        is_stage_ckpt = file.endswith(("_state.json", "_horizon_certificate.json"))
+                        should_mirror = True
+                        if file.endswith((".json", ".csv")) and not is_stage_ckpt:
+                            try:
+                                should_mirror = os.path.getsize(full_path) <= MAX_STAGE_MIRROR_TEXT_BYTES
+                            except OSError:
+                                should_mirror = False
+                        if should_mirror:
+                            try:
+                                shutil.copy2(full_path, os.path.join(stage_dir, file))
+                            except Exception:
+                                pass
         result.artifacts_generated = artifacts
         
         self._save_result(result)

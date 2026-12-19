@@ -103,6 +103,26 @@ def compute_order_parameter(theta: np.ndarray) -> Tuple[float, float]:
     psi = float(np.angle(z))
     return r, psi
 
+def _infer_n_oscillators(
+    coupling_matrix: Any = None,
+    natural_frequencies: Any = None,
+) -> Optional[int]:
+    """Infers oscillator count N from a coupling matrix/graph or 1D natural_frequencies array."""
+    if coupling_matrix is not None:
+        if hasattr(coupling_matrix, "number_of_nodes") and hasattr(coupling_matrix, "nodes"):
+            return int(coupling_matrix.number_of_nodes())
+        shape = getattr(coupling_matrix, "shape", None)
+        if shape is not None and len(shape) == 2 and shape[0] > 0:
+            return int(shape[0])
+        if isinstance(coupling_matrix, (list, tuple)) and coupling_matrix and isinstance(coupling_matrix[0], (list, tuple)):
+            return len(coupling_matrix)
+    if natural_frequencies is not None and np.ndim(natural_frequencies) == 1:
+        omega_len = len(np.asarray(natural_frequencies))
+        if omega_len > 0:
+            return int(omega_len)
+    return None
+
+
 class KuramotoEnsemble:
     """
     Represents an ensemble of coupled Kuramoto oscillators.
@@ -124,20 +144,9 @@ class KuramotoEnsemble:
         N: Optional[int] = None,
         **kwargs
     ):
-        if n_oscillators is None:
-            n_oscillators = N if N is not None else kwargs.get("N", 100)
-        self.N = int(n_oscillators)
-        k_init = K if K is not None else kwargs.get("coupling", kwargs.get("coupling_strength", kwargs.get("k", 1.0)))
-        self.K = float(k_init)
-        self.coupling = self.K
-        self.dt = float(dt if dt is not None else kwargs.get("dt", 0.05))
-        rng_seed = seed if seed is not None else kwargs.get("seed", None)
-        self.rng = np.random.default_rng(rng_seed)
-
         # Detect legacy positional call: KuramotoEnsemble(N, K, natural_frequencies, dt)
         if natural_frequencies is not None and np.ndim(natural_frequencies) == 0:
-            self.K = float(natural_frequencies)
-            self.coupling = self.K
+            K = float(natural_frequencies)
             if coupling_matrix is not None:
                 c_mat = np.asarray(coupling_matrix)
                 if c_mat.ndim in (0, 1):
@@ -146,7 +155,7 @@ class KuramotoEnsemble:
             else:
                 natural_frequencies = None
             if isinstance(freq_distribution, (int, float, np.floating, np.integer)):
-                self.dt = float(freq_distribution)
+                dt = float(freq_distribution)
                 freq_distribution = "cauchy"
 
         if coupling_matrix is None:
@@ -156,6 +165,22 @@ class KuramotoEnsemble:
             if coupling_matrix is None:
                 coupling_matrix = natural_frequencies
             natural_frequencies = None
+
+        if n_oscillators is None:
+            if N is not None:
+                n_oscillators = N
+            elif "N" in kwargs:
+                n_oscillators = kwargs["N"]
+            else:
+                inferred = _infer_n_oscillators(coupling_matrix, natural_frequencies)
+                n_oscillators = inferred if inferred is not None else 100
+        self.N = int(n_oscillators)
+        k_init = K if K is not None else kwargs.get("coupling", kwargs.get("coupling_strength", kwargs.get("k", 1.0)))
+        self.K = float(k_init)
+        self.coupling = self.K
+        self.dt = float(dt if dt is not None else kwargs.get("dt", 0.05))
+        rng_seed = seed if seed is not None else kwargs.get("seed", None)
+        self.rng = np.random.default_rng(rng_seed)
 
         if natural_frequencies is not None:
             omega_arr = np.asarray(natural_frequencies, dtype=np.float64)
@@ -352,7 +377,7 @@ class KuramotoResult(dict):
 
 
 def simulate_kuramoto(
-    n_oscillators: Any = 200,
+    n_oscillators: Any = None,
     K: float = 2.0,
     t_max: float = 50.0,
     dt: float = 0.05,
@@ -395,8 +420,6 @@ def simulate_kuramoto(
             coupling_matrix = A_mat
         n_oscillators = int(A_mat.shape[0])
 
-    if N is not None:
-        n_oscillators = int(N)
     if coupling_matrix is None:
         if A is not None:
             coupling_matrix = A
@@ -406,6 +429,12 @@ def simulate_kuramoto(
             coupling_matrix = kwargs["adj"]
     if natural_frequencies is None and omega is not None:
         natural_frequencies = omega
+
+    if N is not None:
+        n_oscillators = int(N)
+    elif n_oscillators is None:
+        inferred = _infer_n_oscillators(coupling_matrix, natural_frequencies)
+        n_oscillators = inferred if inferred is not None else 200
 
     if T is not None:
         t_max = float(T)
@@ -493,8 +522,14 @@ def vectorized_kuramoto(
     Returns dictionary with 'R' (steady-state time series), 'r_series' (full series),
     'mean_R', and 'var_R'.
     """
-    n = N if N is not None else (n_oscillators or 100)
     freqs = omega if omega is not None else natural_frequencies
+    if N is not None:
+        n = int(N)
+    elif n_oscillators is not None:
+        n = int(n_oscillators)
+    else:
+        inferred = _infer_n_oscillators(coupling_matrix, freqs)
+        n = inferred if inferred is not None else 100
     total_time = t_max if t_max is not None else (t_transient + t_measure)
     
     ensemble = KuramotoEnsemble(

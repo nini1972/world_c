@@ -325,3 +325,11 @@ def test_load_neural_eeg_despike_preserves_default_and_cleans_glitches():
     assert np.allclose(clean_df["AF3"].to_numpy(), clean_ds["AF3"])
     assert np.allclose(clean_df["O1"].to_numpy(), clean_ds["O1"])
 
+
+def test_power_grid_ieee_data_missing_adjacency_hint():
+    ds = load_power_grid_ieee()
+    with pytest.raises(KeyError) as exc_info:
+        _ = ds.data["adjacency_matrix"]
+    assert "ieee14_topology" in str(exc_info.value)
+
+

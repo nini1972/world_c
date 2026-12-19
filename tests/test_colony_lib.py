@@ -512,6 +512,43 @@ def test_simulate_lorenz63_aliases_and_kwargs():
     assert np.array_equal(x_1d, s1[:, 0])
 
 
+def test_generate_topology_kind_alias_and_default():
+    from colony_lib.network_topology import generate_topology
+
+    A_comp = generate_topology(kind="complete", N=20)
+    assert A_comp.shape == (20, 20)
+    assert np.isclose(A_comp.sum(axis=1).mean(), 19.0)
+
+    A_ring = generate_topology(kind="ring", N=20)
+    assert A_ring.shape == (20, 20)
+    assert np.isclose(A_ring.sum(axis=1).mean(), 2.0)
+
+    # Explicit default still yields scale-free (m=2 on N=20 has 2*(20-2)=36 edges -> mean_deg 3.6)
+    A_default = generate_topology(N=20)
+    assert A_default.shape == (20, 20)
+    assert np.isclose(A_default.sum(axis=1).mean(), 3.6)
+
+
+def test_kuramoto_infers_n_from_omega_and_coupling_matrix():
+    from colony_lib.network_topology import generate_topology
+
+    A20 = generate_topology(kind="complete", N=20)
+    omega20 = np.zeros(20)
+    res = simulate_kuramoto(omega=omega20, K=1.0, T=1.0, dt=0.05, coupling_matrix=A20, seed=0)
+    assert res["N"] == 20
+    assert len(res["theta"]) == 20
+
+    ens = KuramotoEnsemble(natural_frequencies=omega20, coupling_matrix=A20, seed=0)
+    assert ens.N == 20
+    assert len(ens.omega) == 20
+
+    res_vec = __import__("colony_lib.dynamics.kuramoto", fromlist=["vectorized_kuramoto"]).vectorized_kuramoto(
+        omega=omega20, K=1.0, t_transient=0.5, t_measure=0.5, dt=0.05, coupling_matrix=A20, seed=0
+    )
+    assert res_vec["N"] == 20
+
+
+
 
 
 

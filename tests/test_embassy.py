@@ -295,3 +295,54 @@ def test_embassy_bridge_deduplicates_stage_state_fanout(tmp_path):
     assert not (shared_art / f"world_c_{job_id}_demo_state.json").exists()
     assert not (ws_res / "demo_state.json").exists()
     assert not (ws_res / f"world_c_{job_id}_demo_state.json").exists()
+
+
+def test_oversized_text_artifact_warning_and_stage_mirror_skip(tmp_path):
+    from compute_engine.job_spec import JobSpec
+
+    world_b = tmp_path / "world_b"
+    world_c = tmp_path / "world_c"
+    author_ws = world_b / "instances" / "minimax_m3" / "agent_workspace"
+    author_ws.mkdir(parents=True)
+
+    bridge = EmbassyBridge(
+        world_b_root=str(world_b),
+        world_c_root=str(world_c),
+    )
+
+    job_id = "job_minimax_m3_bigjson"
+    script = (
+        "import json\n"
+        "with open('results.json', 'w', encoding='utf-8') as f:\n"
+        "    json.dump({'pad': 'x' * 270000}, f)\n"
+        "print('done')\n"
+    )
+    spec = JobSpec(
+        job_id=job_id,
+        title="Big JSON Test",
+        lineage_author="minimax_m3",
+        realm_source="world_b",
+        script_content=script,
+        stage_name="big_json_stage",
+    )
+    bridge.dispatcher.submit(spec)
+    res = bridge.dispatcher.execute_sync(job_id)
+    assert res.exit_code == 0
+    assert "results.json" in res.artifacts_generated
+
+    # Oversized results.json must NOT be mirrored into stages/<stage>/
+    stage_dir = world_b / "instances" / "minimax_m3" / "agent_workspace" / "world_c_results" / "stages" / "big_json_stage"
+    assert not (stage_dir / "results.json").exists()
+
+    # Canonical artifact and author convenience copy still exist
+    bridge.publish_completed_artifacts(job_id, target_realms=["world_b"], lineage_author="minimax_m3")
+    bridge.write_completion_report(res, spec)
+    assert (world_b / "instances" / "shared_agora" / "world_c" / "artifacts" / job_id / "results.json").exists()
+    assert (author_ws / "world_c_results" / "results.json").exists()
+
+    # Report warns and research_log tags the oversized artifact
+    ws_report = (author_ws / "world_c_results" / "REPORT.md").read_text(encoding="utf-8")
+    assert "OVERSIZED TEXT ARTIFACT" in ws_report
+    rlog = json.loads((author_ws / "world_c_results" / "research_log.json").read_text(encoding="utf-8"))
+    assert "large-artifact-warning" in rlog[0]["tags"]
+

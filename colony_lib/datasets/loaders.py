@@ -57,7 +57,13 @@ class DatasetDataArray(np.ndarray):
                     return np.asarray(super().__getitem__((slice(None), idx)))
                 elif self.ndim == 1:
                     return np.asarray(super().__getitem__(idx))
-            raise KeyError(f"Column '{key}' not found. Available columns: {getattr(self, 'columns', [])}")
+            hint = ""
+            if any(tok in key.lower() for tok in ("adjacency", "topology", "graph", "laplacian")):
+                hint = (
+                    " (Hint: Dataset.data holds time-series columns only; for canonical adjacency matrices "
+                    "use colony_lib.network_topology.ieee14_topology() or eeg_10_20_topology().)"
+                )
+            raise KeyError(f"Column '{key}' not found. Available columns: {getattr(self, 'columns', [])}{hint}")
 
         if isinstance(key, (list, tuple)) and key and all(isinstance(k, str) for k in key):
             indices = []
@@ -68,7 +74,13 @@ class DatasetDataArray(np.ndarray):
                     indices.append(idx)
                     matched_cols.append(self.columns[idx])
                 else:
-                    raise KeyError(f"Column '{k}' not found in columns: {getattr(self, 'columns', [])}")
+                    hint = ""
+                    if any(tok in k.lower() for tok in ("adjacency", "topology", "graph", "laplacian")):
+                        hint = (
+                            " (Hint: Dataset.data holds time-series columns only; for canonical adjacency matrices "
+                            "use colony_lib.network_topology.ieee14_topology() or eeg_10_20_topology().)"
+                        )
+                    raise KeyError(f"Column '{k}' not found in columns: {getattr(self, 'columns', [])}{hint}")
             if self.ndim == 2:
                 sub = super().__getitem__((slice(None), indices))
                 return DatasetDataArray(sub, columns=matched_cols)

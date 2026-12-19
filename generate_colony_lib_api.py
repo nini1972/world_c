@@ -92,7 +92,7 @@ RETURN_NOTES: Dict[str, str] = {
     "velocity_verlet_step": "2-tuple `(next_pos, next_vel)`",
     "euler_maruyama_step": "1D/ND `ndarray` next state",
     # network_topology
-    "generate_topology": "2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic)",
+    "generate_topology": "2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`; accepts `kind=`/`topology_type=`/`name=`/`graph_type=` aliases for `topology`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic)",
     "ieee14_topology": "Canonical MATPOWER `case14` 14-bus, 20-branch `(14, 14)` `float64` adjacency matrix (or `nx.Graph` / `(obj, metadata)`)",
     "eeg_10_20_coordinates": "dict `{channel_name: 3D unit-sphere ndarray}` for the 14 `neural_eeg` 10-20 electrodes",
     "eeg_10_20_topology": "Physical 10-20 scalp EEG geodesic adjacency matrix (50 deg threshold -> 22 edges on 14 channels; 3-edge path on `['AF3','F3','F4','AF4']`)",
@@ -211,6 +211,9 @@ def build_markdown() -> str:
         "17. **`neural_eeg` 4 ADC packet glitches & `extract_finite_horizon_scaling` contamination `eta`:**",
         "   - Raw `neural_eeg.csv` contains 4 synchronized multi-channel headset packet glitches at indices `[898, 10386, 11509, 13179]` (inflating raw `std` 100-286x). Call `load_neural_eeg(despike=True)` or `load_dataset('neural_eeg', despike=True)` for clean interpolated channels, or read `ds.metadata['known_adc_glitch_indices']`.",
         "   - `extract_finite_horizon_scaling(horizons, observables)['verdict']` tests whether `K_inf > 0`; always also check `eta_at_max_horizon`, `r_squared`, `alpha_bound_pinned`, `low_r_squared`, and `fit_warnings` before claiming finite-horizon convergence.",
+        "18. **`Dataset.data` time-series-only schema & large JSON artifact hygiene:**",
+        "   - `power_grid_ieee` and `neural_eeg` `.data` hold **time-series columns only** (no `'adjacency_matrix'` column). Use `colony_lib.network_topology.ieee14_topology()` / `eeg_10_20_topology()` (or `generate_topology('ieee14')`) for canonical adjacency matrices.",
+        "   - Keep dense raw sweeps and per-seed trajectories in binary `.npz` (`StageTracker.export_npz(...)`) and write compact summary JSONs (`< 250 KB`) so repositories stay lean; oversized non-checkpoint text artifacts (`> 250 KB`) trigger a warning banner in `REPORT.md` and are excluded from `stages/` mirroring.",
         "",
         "---",
         "",

@@ -17,6 +17,8 @@ from typing import Dict, Any, List, Optional
 from compute_engine.job_spec import JobSpec, JobStatus, JobResult
 from compute_engine.dispatcher import ComputeDispatcher
 
+LARGE_TEXT_ARTIFACT_BYTES = 250_000
+
 _NAN_METRIC_RE = re.compile(r"(?:=|:)\s*(?:nan|-?inf)\b", re.IGNORECASE)
 _JSON_NAN_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])(?:NaN|-?Infinity)(?![A-Za-z0-9_])|:\s*\"(?:nan|-?inf)\"", re.IGNORECASE)
 _ZERO_VALID_DATA_RE = re.compile(
@@ -70,6 +72,31 @@ def _detect_silent_runtime_errors(
     if _ZERO_VALID_DATA_RE.search(combined):
         reasons.append("Execution logs report `0` valid data points / samples.")
     return reasons
+
+def _detect_oversized_text_artifacts(
+    job_dir: Optional[str],
+    artifacts: Optional[List[str]],
+    max_bytes: int = LARGE_TEXT_ARTIFACT_BYTES,
+) -> List[str]:
+    """Detects oversized non-checkpoint JSON/JSONL/CSV/TSV artifacts that bloat git repos."""
+    if not job_dir or not artifacts or not os.path.isdir(job_dir):
+        return []
+    oversized: List[str] = []
+    for art in artifacts:
+        if not art.endswith((".json", ".jsonl", ".csv", ".tsv")):
+            continue
+        if art.endswith(("_state.json", "_horizon_certificate.json")):
+            continue
+        ap = os.path.join(job_dir, art)
+        try:
+            if os.path.isfile(ap):
+                sz = os.path.getsize(ap)
+                if sz > max_bytes:
+                    oversized.append(f"`{os.path.basename(art)}` ({sz / 1024:.1f} KB)")
+        except OSError:
+            pass
+    return oversized
+
 
 def _is_stage_checkpoint_file(filename: str) -> bool:
     """Returns True for stage checkpoint payloads that already have canonical stage storage."""
@@ -330,6 +357,22 @@ class EmbassyBridge:
                 "> **Inspect `Errors / Warnings` and fix the underlying API/data error before citing or building on this run.**\n\n---\n\n"
             )
 
+        oversized_arts = _detect_oversized_text_artifacts(
+            job_dir=os.path.join(self.world_c_root, "jobs", result.job_id),
+            artifacts=result.artifacts_generated,
+        )
+        oversized_banner = ""
+        if oversized_arts:
+            art_bullets = "\n".join(f"> - {a}" for a in oversized_arts)
+            oversized_banner = (
+                "> [!WARNING]\n"
+                "> **⚠️ OVERSIZED TEXT ARTIFACT DETECTED:** One or more non-checkpoint text artifacts exceeded "
+                f"`{LARGE_TEXT_ARTIFACT_BYTES // 1000} KB`:\n"
+                f"{art_bullets}\n"
+                "> To prevent multi-copy repository bloat, store dense per-seed sweeps or trajectories in `.npz` "
+                "(`StageTracker.export_npz(...)`) and write compact summary JSONs (`< 250 KB`).\n\n---\n\n"
+            )
+
         stage_block = ""
         job_dir = os.path.join(self.world_c_root, "jobs", result.job_id)
         cert_info = None
@@ -370,7 +413,7 @@ class EmbassyBridge:
 
 ---
 
-{nan_banner}{silent_err_banner}{stage_block}## 📦 Generated Artifacts
+{nan_banner}{silent_err_banner}{oversized_banner}{stage_block}## 📦 Generated Artifacts
 {art_list}
 
 ---
@@ -458,6 +501,12 @@ class EmbassyBridge:
         ):
             if "silent-runtime-error" not in tags:
                 tags.append("silent-runtime-error")
+        if _detect_oversized_text_artifacts(
+            job_dir=os.path.join(self.world_c_root, "jobs", result.job_id),
+            artifacts=result.artifacts_generated,
+        ):
+            if "large-artifact-warning" not in tags:
+                tags.append("large-artifact-warning")
 
         entry = {
             "job_id": result.job_id,

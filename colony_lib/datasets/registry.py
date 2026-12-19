@@ -174,7 +174,9 @@ DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
         "description": (
             "Multi-bus AC frequency (50 Hz nominal) and macroscopic phase coherence r(t) "
             "across an IEEE 14-bus transmission topology undergoing a localized fault perturbation "
-            "and resynchronization transient."
+            "and resynchronization transient. "
+            "Note: CSV columns hold bus frequency and order-parameter time series only (not an adjacency matrix); "
+            "call colony_lib.network_topology.ieee14_topology() or generate_topology('ieee14') for the 14-bus graph."
         ),
         "recommended_probes": [
             "Second-Order Kuramoto Inertial Synchronization Fitting",

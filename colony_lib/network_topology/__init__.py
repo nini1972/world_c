@@ -332,7 +332,7 @@ def eeg_10_20_topology(
 
 
 def generate_topology(
-    topology: str = "scale-free",
+    topology: Optional[str] = None,
     N: int = 100,
     seed: int = 42,
     return_graph: bool = False,
@@ -343,8 +343,8 @@ def generate_topology(
 
     Parameters
     ----------
-    topology : str
-        One of:
+    topology : str, optional
+        One of (also accepts ``kind=``, ``topology_type=``, ``name=``, or ``graph_type=`` alias):
         - 'scale-free', 'ba', 'barabasi-albert' (params: m=2)
         - 'erdos-renyi', 'er', 'random' (params: p=0.1)
         - 'small-world', 'ws', 'watts-strogatz' (params: k=4, p=0.3)
@@ -360,6 +360,12 @@ def generate_topology(
     return_graph : bool, default False
         If True, returns the NetworkX Graph object; otherwise returns the (N, N) float64 adjacency matrix.
     """
+    alias_kind = kwargs.pop("kind", None)
+    alias_type = kwargs.pop("topology_type", None)
+    alias_name = kwargs.pop("name", None)
+    alias_gtype = kwargs.pop("graph_type", None)
+    if topology is None:
+        topology = alias_kind or alias_type or alias_name or alias_gtype or "scale-free"
     topo = topology.strip().lower().replace("_", "-")
 
     if topo in ("scale-free", "ba", "barabasi-albert"):
