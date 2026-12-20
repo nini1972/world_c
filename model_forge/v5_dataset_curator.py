@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from model_forge.onpolicy_failures import load_onpolicy_failure_pairs
 from model_forge.tool_trajectory_curator import (
     HIGH_VALUE_TOOLS,
     _is_error_output,
@@ -606,6 +607,9 @@ def curate_v5_datasets(
             "metadata": pair.get("metadata") or {},
         })
     dpo_all.extend(p5_dpo)
+    # Real production failures of the deployed lineage (data/onpolicy_failures/*.jsonl), up-weighted x8.
+    onpolicy_dpo = load_onpolicy_failure_pairs(repeat=8)
+    dpo_all.extend(onpolicy_dpo)
     rng.shuffle(dpo_all)
 
     sft_out.parent.mkdir(parents=True, exist_ok=True)
@@ -629,6 +633,7 @@ def curate_v5_datasets(
         "sft_pillars": dict(pillar_counts),
         "sft_nonempty_think_pct": round(100.0 * think_ok / max(1, len(sft_all)), 1),
         "dpo_total": len(dpo_all),
+        "dpo_onpolicy_failures": len(onpolicy_dpo),
         "dpo_file_mb": round(dpo_out.stat().st_size / (1024 * 1024), 2),
     }
     return stats
