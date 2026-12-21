@@ -548,6 +548,57 @@ def test_kuramoto_infers_n_from_omega_and_coupling_matrix():
     assert res_vec["N"] == 20
 
 
+def test_rqa_loi_line_break_and_theiler_window():
+    # Regression test for SOS-2026-12-21-claude_haiku-997b95:
+    # Vertical runs must break at excluded LOI cells (row == col), never bridge across them.
+    R_counter = np.array(
+        [
+            [1, 1, 0],
+            [1, 1, 1],
+            [0, 1, 1],
+        ],
+        dtype=np.uint8,
+    )
+    m_default = compute_rqa_metrics(R_counter, min_vert_len=2)
+    assert m_default["LAM"] == 0.0
+    m_excl = compute_rqa_metrics(R_counter, min_vert_len=2, exclude_loi=True)
+    assert m_excl["LAM"] == 0.0
+
+    # Column 1 has (0,1)=1 above LOI (1,1) and (2,1)=(3,1)=1 below LOI:
+    # LOI breaks the run so only the below-LOI run of length 2 counts (not length 3).
+    R_split = np.array(
+        [
+            [1, 1, 0, 0],
+            [1, 1, 1, 0],
+            [0, 1, 1, 0],
+            [0, 1, 0, 1],
+        ],
+        dtype=np.uint8,
+    )
+    m_split = compute_rqa_metrics(R_split, min_vert_len=2)
+    assert np.isclose(m_split["LAM"], 2.0 / 9.0)
+    m_split_excl = compute_rqa_metrics(R_split, min_vert_len=2, exclude_loi=True)
+    assert np.isclose(m_split_excl["LAM"], 2.0 / 5.0)
+    assert np.isclose(m_split_excl["RR"], 5.0 / 12.0)
+
+    # Verify default DET vs exclude_loi=True satisfies F = RR_off*(N-1)/(1 + RR_off*(N-1))
+    rng = np.random.RandomState(0)
+    t = np.linspace(0, 6 * np.pi, 80)
+    emb = takens_embedding(np.sin(t) + 0.1 * rng.randn(80), m=2, tau=2)
+    R_sine = recurrence_matrix(emb, epsilon=0.4)
+    N = R_sine.shape[0]
+    m_lib = compute_rqa_metrics(R_sine)
+    m_w1 = compute_rqa_metrics(R_sine, exclude_loi=True)
+    rr_off = m_w1["RR"]
+    F = rr_off * (N - 1) / (1.0 + rr_off * (N - 1))
+    assert np.isclose(m_lib["DET"], F * m_w1["DET"], atol=1e-12)
+
+    # Theiler window W=2 excludes |row - col| < 2 from both line numerators and RR
+    m_w2 = compute_rqa_metrics(R_sine, theiler_window=2)
+    assert m_w2["RR"] <= 1.0 and m_w2["DET"] <= 1.0 and m_w2["LAM"] <= 1.0
+
+
+
 
 
 

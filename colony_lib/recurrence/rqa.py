@@ -69,29 +69,64 @@ def compute_rqa_metrics(
     min_vert_len: int = 2,
     l_min: Optional[int] = None,
     v_min: Optional[int] = None,
+    theiler_window: Optional[int] = None,
+    exclude_loi: bool = False,
     **kwargs
 ) -> Dict[str, float]:
     """
     Extracts RQA statistical indicators from binary recurrence matrix R.
-    Supports l_min / v_min aliases for min_diag_len / min_vert_len.
+    Supports l_min / v_min aliases for min_diag_len / min_vert_len and optional
+    Theiler-window exclusion (`theiler_window` / `W` or `exclude_loi=True`).
+
+    LOI / Theiler Window Convention:
+    - By default (`theiler_window=None`, `exclude_loi=False`), the Line of Identity
+      (LOI, `row == col`) is excluded from diagonal and vertical line numerators
+      (and vertical runs are strictly broken at `row == col` rather than bridged
+      across the diagonal), while `recurrence_points` / `RR` counts all entries
+      of `R` including the LOI (matching the finite-size factor
+      `DET = F * DET_{W=1}` where `F = RR_off*(N-1)/(1 + RR_off*(N-1))`).
+    - When `exclude_loi=True` or `theiler_window` (`W`) >= 1 is provided, all
+      points with `|row - col| < W` (with `W = 1` when `exclude_loi=True` and
+      `theiler_window` is None) are excluded from both line numerators and the
+      `recurrence_points` / `RR` denominator.
     """
     if l_min is not None:
         min_diag_len = int(l_min)
     if v_min is not None:
         min_vert_len = int(v_min)
 
+    w_arg = theiler_window if theiler_window is not None else kwargs.get("W")
+    if w_arg is not None:
+        w = max(0, int(w_arg))
+    elif exclude_loi:
+        w = 1
+    else:
+        w = 0
+
     R = np.asarray(R, dtype=np.uint8)
     N = R.shape[0]
-    total_points = max(1, N * N)
-    
+
+    if w >= 1:
+        # Exclude Theiler band |row - col| < w from both numerator and denominator
+        idx = np.arange(N)
+        theiler_mask = np.abs(idx[:, None] - idx[None, :]) >= w
+        total_points = max(1, int(np.sum(theiler_mask)))
+        recurrence_points = int(np.sum(R[theiler_mask]))
+        diag_start_offset = w
+        vert_break_radius = w
+    else:
+        total_points = max(1, N * N)
+        recurrence_points = int(np.sum(R))
+        diag_start_offset = 1
+        vert_break_radius = 1
+
     # Recurrence Rate (RR): density of recurrence points
-    recurrence_points = int(np.sum(R))
     rr = float(recurrence_points) / float(total_points)
-    
+
     # Diagonal line analysis
     diag_lengths = []
-    # Loop over all diagonals above main diagonal
-    for offset in range(1, N):
+    # Loop over diagonals strictly above the excluded band
+    for offset in range(diag_start_offset, N):
         diag = np.diagonal(R, offset=offset)
         current_run = 0
         for val in diag:
@@ -103,12 +138,12 @@ def compute_rqa_metrics(
                 current_run = 0
         if current_run >= min_diag_len:
             diag_lengths.append(current_run)
-            
+
     # Determinism (DET): fraction of recurrence points forming diagonal lines
     if diag_lengths and recurrence_points > 0:
         det_points = sum(diag_lengths) * 2  # symmetric
         det = min(1.0, float(det_points) / float(recurrence_points))
-        
+
         # Shannon Entropy of diagonal line lengths (ENTR)
         unique, counts = np.unique(diag_lengths, return_counts=True)
         probs = counts / np.sum(counts)
@@ -122,11 +157,15 @@ def compute_rqa_metrics(
         max_diag = 0.0
 
     # Vertical line analysis for Laminarity (LAM)
+    # Break runs at excluded LOI / Theiler-band cells so lines never bridge across them.
     vert_lengths = []
     for col in range(N):
         current_run = 0
         for row in range(N):
-            if row == col:
+            if abs(row - col) < vert_break_radius:
+                if current_run >= min_vert_len:
+                    vert_lengths.append(current_run)
+                current_run = 0
                 continue
             if R[row, col] == 1:
                 current_run += 1

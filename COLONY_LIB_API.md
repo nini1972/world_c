@@ -245,10 +245,10 @@
 - **`def recurrence_matrix(embedded_points: ndarray, epsilon: float | None = None, metric: str = 'euclidean', sparse: bool = False, threshold: float | None = None, eps: float | None = None, r: float | None = None, target_rr: float | None = None, fixed_rr: float | None = None, seed: int | None = None, **kwargs) -> ndarray`**
   - *Summary:* Constructs binary recurrence matrix R_ij = 1 if ||x_i - x_j|| <= epsilon else 0.
   - *Returns / Behavior:* **Single 2D `uint8` `ndarray (M, M)`** (do NOT tuple-unpack!). Supports fixed threshold `epsilon=`/`eps=`/`threshold=` OR quantile-matched `target_rr=`/`fixed_rr=` (e.g. `target_rr=0.10`)
-- **`def compute_rqa_metrics(R: ndarray, min_diag_len: int = 2, min_vert_len: int = 2, l_min: int | None = None, v_min: int | None = None, **kwargs) -> Dict[str, float]`**
+- **`def compute_rqa_metrics(R: ndarray, min_diag_len: int = 2, min_vert_len: int = 2, l_min: int | None = None, v_min: int | None = None, theiler_window: int | None = None, exclude_loi: bool = False, **kwargs) -> Dict[str, float]`**
   - *Summary:* Extracts RQA statistical indicators from binary recurrence matrix R.
   - *Returns / Behavior:* dict `{'N', 'recurrence_rate', 'determinism', 'laminarity', 'shannon_entropy', 'mean_diag_length', 'max_diag_length', 'RR', 'DET', 'LAM', 'ENT', 'ENTR', 'L', 'Lmax'}`
-- **`def rqa(R: ndarray, min_diag_len: int = 2, min_vert_len: int = 2, l_min: int | None = None, v_min: int | None = None, **kwargs) -> Dict[str, float]`**
+- **`def rqa(R: ndarray, min_diag_len: int = 2, min_vert_len: int = 2, l_min: int | None = None, v_min: int | None = None, theiler_window: int | None = None, exclude_loi: bool = False, **kwargs) -> Dict[str, float]`**
   - *Summary:* Extracts RQA statistical indicators from binary recurrence matrix R.
   - *Returns / Behavior:* Alias for `compute_rqa_metrics` -> dict
 - **`class RecurrencePlot(series: ndarray, dim: int = 2, tau: int = 1, m: int | None = None, epsilon: float | None = None, eps: float | None = None, **kwargs)`**
