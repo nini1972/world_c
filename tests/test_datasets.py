@@ -333,3 +333,29 @@ def test_power_grid_ieee_data_missing_adjacency_hint():
     assert "ieee14_topology" in str(exc_info.value)
 
 
+def test_dataset_keys_contains_and_topology_consistency():
+    for name in ("power_grid_ieee", "neural_eeg"):
+        ds = load_dataset(name)
+        assert "adjacency_matrix" in ds.keys()
+        assert "adjacency_matrix" in ds
+        assert ds["adjacency_matrix"].shape == ds.adjacency_matrix.shape
+        assert "canonical_topology" in ds
+        assert isinstance(ds["canonical_topology"], str)
+        assert "to_dataframe" not in ds
+
+    sun = load_solar_sunspots()
+    assert "adjacency_matrix" not in sun.keys()
+    assert "adjacency_matrix" not in sun  # must not raise ValueError
+    assert sun.get("adjacency_matrix") is None
+    with pytest.raises(KeyError):
+        _ = sun["adjacency_matrix"]
+    assert "canonical_topology" not in sun
+    assert "to_dataframe" not in sun
+
+    for name in list_datasets():
+        ds = load_dataset(name)
+        for k in ds.keys():
+            assert k in ds, f"{name}: key {k!r} missing from __contains__"
+            _ = ds[k]
+
+

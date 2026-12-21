@@ -280,8 +280,17 @@ class Dataset:
             return np.asarray(self.primary_signal, dtype=dtype)[:, None]
         return np.column_stack([np.asarray(self[ch], dtype=dtype) for ch in cols])
 
+    def _has_canonical_topology(self) -> bool:
+        return isinstance(self.metadata, dict) and bool(self.metadata.get("canonical_topology"))
+
     def canonical_topology(self, return_graph: bool = False, return_metadata: bool = False, **kwargs):
-        """Returns the registered canonical physical network topology for this dataset."""
+        """Returns the registered canonical physical network topology for this dataset.
+
+        Note: ``ds['canonical_topology']`` / ``ds.metadata['canonical_topology']`` holds the
+        topology registry name (e.g. ``'ieee14'``), whereas ``ds.canonical_topology(...)`` is
+        a method returning the ``(N, N)`` ndarray or ``nx.Graph``, and ``ds.adjacency_matrix``
+        / ``ds['adjacency_matrix']`` returns the ``(N, N)`` float64 ndarray directly.
+        """
         topo = self.metadata.get("canonical_topology") if isinstance(self.metadata, dict) else None
         if not topo:
             raise ValueError(f"Dataset '{self.name}' has no registered canonical network topology.")
@@ -290,7 +299,11 @@ class Dataset:
 
     @property
     def adjacency_matrix(self) -> np.ndarray:
-        """Returns the canonical (N, N) float64 adjacency matrix for datasets with registered physical topology."""
+        """Returns the canonical (N, N) float64 adjacency matrix for datasets with registered physical topology.
+
+        Also accessible via ``ds['adjacency_matrix']`` when ``canonical_topology`` is registered;
+        raises ``ValueError`` as an attribute (or ``KeyError`` via subscript) when none is registered.
+        """
         return self.canonical_topology(return_graph=False)
 
     def __len__(self) -> int:
@@ -313,6 +326,12 @@ class Dataset:
                 return self.signal_matrix()
             if k_low == "channel_data":
                 return self.channel_data()
+            if key == "adjacency_matrix":
+                if self._has_canonical_topology():
+                    return self.adjacency_matrix
+                raise KeyError(
+                    f"Dataset '{self.name}' has no registered canonical network topology (no 'adjacency_matrix')."
+                )
             if hasattr(self, key):
                 attr_val = getattr(self, key)
                 if not callable(attr_val):
@@ -350,7 +369,15 @@ class Dataset:
             return default
 
     def keys(self) -> List[str]:
-        return ["name", "metadata", "columns", "time", "data", "primary_signal", "normalized"] + list(self.columns)
+        base = ["name", "metadata", "columns", "time", "data", "primary_signal", "normalized"]
+        if self._has_canonical_topology():
+            base.append("adjacency_matrix")
+        seen = set(base)
+        for col in self.columns:
+            if col not in seen:
+                base.append(col)
+                seen.add(col)
+        return base
 
     def values(self) -> List[Any]:
         return [self[k] for k in self.keys()]
@@ -358,8 +385,25 @@ class Dataset:
     def items(self):
         return [(k, self[k]) for k in self.keys()]
 
-    def __contains__(self, key: str) -> bool:
-        return hasattr(self, key) or (key in self.columns) or (key in self.metadata)
+    def __contains__(self, key: Any) -> bool:
+        if not isinstance(key, str):
+            return False
+        if key == "adjacency_matrix":
+            return self._has_canonical_topology()
+        if (key in self.columns) or (key in self.metadata):
+            return True
+        if key.lower().strip() in ("signal_matrix", "channel_matrix", "signals", "eeg_matrix", "channel_data"):
+            return True
+        if key in self.__dict__:
+            return not callable(self.__dict__[key])
+        cls_attr = getattr(type(self), key, None)
+        if isinstance(cls_attr, property):
+            try:
+                getattr(self, key)
+                return True
+            except (AttributeError, ValueError, KeyError):
+                return False
+        return False
 
     def __iter__(self):
         return iter(self.keys())

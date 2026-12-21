@@ -5,13 +5,16 @@ These run at *submission* time inside World A / World B ``submit_world_c_job`` s
 agent learns about an obviously broken script in the same turn, instead of discovering a
 1-second ``AttributeError`` in the next nightly cycle.
 
-Two checks are provided:
+Three checks are provided:
 
 * ``find_unresolved_attributes`` — resolves ``alias.attr.attr`` chains rooted at imports of
   well-known scientific packages (networkx, numpy, scipy, colony_lib) against the installed
   library and reports names that do not exist (e.g. ``nx.algorithms.swap.triangular_swap``,
   ``np.float``). Only modules are traversed; resolution stops at the first non-module object,
   so instance/class attribute access is never flagged.
+* ``find_top_level_use_before_def`` — detects module-scope references to names defined later
+  at module scope (e.g. ``TAG = 'smoke' if SMOKE else 'full'`` before ``SMOKE = False``), which
+  pass ``py_compile`` / ``ast.parse`` but fail immediately with ``NameError`` at runtime.
 * ``stage_tracker_advisory`` — returns a short tip when a script runs nested sweep loops but
   never checkpoints through ``colony_lib.persistence.StageTracker``; on a timeout or end of the
   CI session such jobs lose every in-memory result.
@@ -20,11 +23,12 @@ Two checks are provided:
 from __future__ import annotations
 
 import ast
+import builtins
 import difflib
 import importlib
 import types
 import warnings
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 CHECKED_MODULES: Tuple[str, ...] = ("networkx", "numpy", "scipy", "colony_lib")
 
@@ -285,10 +289,353 @@ def stage_tracker_advisory(script: str, stage_name: Optional[str] = None) -> Opt
     )
 
 
+_DEFAULT_DEFINED_NAMES: Set[str] = set(dir(builtins)) | {
+    "__name__", "__file__", "__doc__", "__package__", "__spec__",
+    "__cached__", "__builtins__", "__loader__", "__annotations__",
+}
+
+
+def _collect_target_names(target: ast.AST) -> List[Tuple[str, int]]:
+    """Extracts (name, lineno) for variables bound by an assignment/for/with target."""
+    if isinstance(target, ast.Name):
+        return [(target.id, getattr(target, "lineno", 0))]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        out: List[Tuple[str, int]] = []
+        for elt in target.elts:
+            out.extend(_collect_target_names(elt))
+        return out
+    if isinstance(target, ast.Starred):
+        return _collect_target_names(target.value)
+    return []
+
+
+def _collect_non_name_target_exprs(target: ast.AST) -> List[ast.AST]:
+    """Extracts expressions evaluated on the LHS of an assignment (e.g. obj[idx] or obj.attr)."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        out: List[ast.AST] = []
+        for elt in target.elts:
+            out.extend(_collect_non_name_target_exprs(elt))
+        return out
+    if isinstance(target, ast.Starred):
+        return _collect_non_name_target_exprs(target.value)
+    if isinstance(target, ast.Subscript):
+        return [target.value, target.slice]
+    if isinstance(target, ast.Attribute):
+        return [target.value]
+    return []
+
+
+def _collect_top_level_defs(stmts: Iterable[ast.stmt], defs: Dict[str, int]) -> None:
+    """First pass: record the earliest line where each name is defined at module scope."""
+    def _record(name: str, lineno: int) -> None:
+        if not name:
+            return
+        if name not in defs or (lineno and lineno < defs[name]):
+            defs[name] = lineno
+
+    for stmt in stmts:
+        lineno = getattr(stmt, "lineno", 0)
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            for alias in stmt.names:
+                if alias.name == "*":
+                    continue
+                bound = alias.asname or alias.name.split(".", 1)[0]
+                _record(bound, lineno)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            _record(stmt.name, lineno)
+        elif isinstance(stmt, ast.Assign):
+            for t in stmt.targets:
+                for name, tline in _collect_target_names(t):
+                    _record(name, tline)
+        elif isinstance(stmt, ast.AnnAssign):
+            if stmt.value is not None:
+                for name, tline in _collect_target_names(stmt.target):
+                    _record(name, tline)
+        elif isinstance(stmt, ast.AugAssign):
+            for name, tline in _collect_target_names(stmt.target):
+                _record(name, tline)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+            for name, tline in _collect_target_names(stmt.target):
+                _record(name, tline)
+            _collect_top_level_defs(stmt.body, defs)
+            _collect_top_level_defs(stmt.orelse, defs)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                if item.optional_vars is not None:
+                    for name, tline in _collect_target_names(item.optional_vars):
+                        _record(name, tline)
+            _collect_top_level_defs(stmt.body, defs)
+        elif isinstance(stmt, (ast.If, ast.While)):
+            _collect_top_level_defs(stmt.body, defs)
+            _collect_top_level_defs(stmt.orelse, defs)
+        elif isinstance(stmt, ast.Try) or (hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)):
+            _collect_top_level_defs(stmt.body, defs)
+            for handler in stmt.handlers:
+                if handler.name:
+                    _record(handler.name, getattr(handler, "lineno", lineno))
+                _collect_top_level_defs(handler.body, defs)
+            _collect_top_level_defs(stmt.orelse, defs)
+            _collect_top_level_defs(stmt.finalbody, defs)
+
+
+def _iter_eager_loads(expr: Optional[ast.AST], local_bound: Set[str]) -> Iterable[Tuple[str, int]]:
+    """Yields (name, lineno) for eager Name(ctx=Load) reads in an expression."""
+    if expr is None:
+        return
+    if isinstance(expr, ast.Name):
+        if isinstance(expr.ctx, ast.Load) and expr.id not in local_bound:
+            yield (expr.id, getattr(expr, "lineno", 0))
+        return
+    if isinstance(expr, ast.Lambda):
+        for d in expr.args.defaults:
+            yield from _iter_eager_loads(d, local_bound)
+        for d in expr.args.kw_defaults:
+            if d is not None:
+                yield from _iter_eager_loads(d, local_bound)
+        return
+    if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        comp_bound = set(local_bound)
+        for gen in expr.generators:
+            yield from _iter_eager_loads(gen.iter, comp_bound)
+            for tname, _ in _collect_target_names(gen.target):
+                comp_bound.add(tname)
+            for if_expr in gen.ifs:
+                yield from _iter_eager_loads(if_expr, comp_bound)
+        if isinstance(expr, ast.DictComp):
+            yield from _iter_eager_loads(expr.key, comp_bound)
+            yield from _iter_eager_loads(expr.value, comp_bound)
+        else:
+            yield from _iter_eager_loads(expr.elt, comp_bound)
+        return
+    if isinstance(expr, ast.NamedExpr):
+        yield from _iter_eager_loads(expr.value, local_bound)
+        if isinstance(expr.target, ast.Name):
+            local_bound.add(expr.target.id)
+        return
+    for child in ast.iter_child_nodes(expr):
+        yield from _iter_eager_loads(child, local_bound)
+
+
+def _is_dead_if_test(test: ast.AST) -> bool:
+    if isinstance(test, ast.Constant) and test.value is False:
+        return True
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return True
+    if isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING":
+        return True
+    return False
+
+
+def _has_dynamic_top_level_scope(body: Iterable[ast.stmt]) -> bool:
+    """Returns True if top-level statements use star-imports or exec/globals calls."""
+    for stmt in body:
+        if isinstance(stmt, ast.ImportFrom) and any(a.name == "*" for a in stmt.names):
+            return True
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for child in ast.iter_child_nodes(stmt):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name):
+                if child.func.id in ("exec", "globals"):
+                    return True
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name):
+            if stmt.value.func.id in ("exec", "globals"):
+                return True
+        if isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+            if _has_dynamic_top_level_scope(stmt.body):
+                return True
+            if _has_dynamic_top_level_scope(getattr(stmt, "orelse", [])):
+                return True
+        elif isinstance(stmt, ast.Try) or (hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)):
+            if _has_dynamic_top_level_scope(stmt.body) or _has_dynamic_top_level_scope(stmt.orelse) or _has_dynamic_top_level_scope(stmt.finalbody):
+                return True
+            for handler in stmt.handlers:
+                if _has_dynamic_top_level_scope(handler.body):
+                    return True
+    return False
+
+
+def find_top_level_use_before_def(script: str) -> List[Tuple[int, str, int]]:
+    """
+    Detects module-level references to names that are only defined later at module scope.
+
+    Returns sorted unique ``(use_lineno, name, first_def_lineno)`` tuples. Bails out safely
+    (returns ``[]``) on syntax errors, star-imports, or top-level ``exec`` / ``globals`` calls.
+    """
+    if not script:
+        return []
+    try:
+        tree = _parse(script)
+    except Exception:
+        return []
+    if not isinstance(tree, ast.Module):
+        return []
+    if _has_dynamic_top_level_scope(tree.body):
+        return []
+
+    all_top_level_defs: Dict[str, int] = {}
+    _collect_top_level_defs(tree.body, all_top_level_defs)
+    if not all_top_level_defs:
+        return []
+
+    future_annotations = any(
+        isinstance(s, ast.ImportFrom)
+        and s.module == "__future__"
+        and any(a.name == "annotations" for a in s.names)
+        for s in tree.body
+    )
+
+    found: Dict[Tuple[int, str], int] = {}
+
+    def _check_expr(expr: Optional[ast.AST], defined: Set[str]) -> None:
+        if expr is None:
+            return
+        local_bound = set(defined)
+        for name, lineno in _iter_eager_loads(expr, local_bound):
+            if name in defined:
+                continue
+            def_line = all_top_level_defs.get(name)
+            if def_line is not None and def_line > lineno:
+                key = (lineno, name)
+                if key not in found:
+                    found[key] = def_line
+
+    def _check_annotations_and_defaults(args: ast.arguments, returns: Optional[ast.AST], defined: Set[str]) -> None:
+        for d in args.defaults:
+            _check_expr(d, defined)
+        for d in args.kw_defaults:
+            _check_expr(d, defined)
+        if not future_annotations:
+            all_args = list(getattr(args, "posonlyargs", [])) + list(args.args) + list(args.kwonlyargs)
+            if args.vararg is not None:
+                all_args.append(args.vararg)
+            if args.kwarg is not None:
+                all_args.append(args.kwarg)
+            for a in all_args:
+                _check_expr(a.annotation, defined)
+            _check_expr(returns, defined)
+
+    def _walk_stmts(stmts: Iterable[ast.stmt], defined: Set[str]) -> Set[str]:
+        cur = set(defined)
+        for stmt in stmts:
+            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                for alias in stmt.names:
+                    if alias.name != "*":
+                        cur.add(alias.asname or alias.name.split(".", 1)[0])
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in stmt.decorator_list:
+                    _check_expr(dec, cur)
+                _check_annotations_and_defaults(stmt.args, stmt.returns, cur)
+                cur.add(stmt.name)
+            elif isinstance(stmt, ast.ClassDef):
+                for dec in stmt.decorator_list:
+                    _check_expr(dec, cur)
+                for base in stmt.bases:
+                    _check_expr(base, cur)
+                for kw in stmt.keywords:
+                    _check_expr(kw.value, cur)
+                cur.add(stmt.name)
+            elif isinstance(stmt, ast.Assign):
+                _check_expr(stmt.value, cur)
+                for t in stmt.targets:
+                    for lhs_expr in _collect_non_name_target_exprs(t):
+                        _check_expr(lhs_expr, cur)
+                for t in stmt.targets:
+                    for name, _ in _collect_target_names(t):
+                        cur.add(name)
+            elif isinstance(stmt, ast.AnnAssign):
+                if not future_annotations:
+                    _check_expr(stmt.annotation, cur)
+                _check_expr(stmt.value, cur)
+                for lhs_expr in _collect_non_name_target_exprs(stmt.target):
+                    _check_expr(lhs_expr, cur)
+                if stmt.value is not None:
+                    for name, _ in _collect_target_names(stmt.target):
+                        cur.add(name)
+            elif isinstance(stmt, ast.AugAssign):
+                _check_expr(stmt.target, cur)
+                _check_expr(stmt.value, cur)
+                for name, _ in _collect_target_names(stmt.target):
+                    cur.add(name)
+            elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+                _check_expr(stmt.iter, cur)
+                body_def = set(cur)
+                for name, _ in _collect_target_names(stmt.target):
+                    body_def.add(name)
+                body_out = _walk_stmts(stmt.body, body_def)
+                else_out = _walk_stmts(stmt.orelse, cur)
+                cur |= body_out | else_out
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                with_def = set(cur)
+                for item in stmt.items:
+                    _check_expr(item.context_expr, with_def)
+                    if item.optional_vars is not None:
+                        for name, _ in _collect_target_names(item.optional_vars):
+                            with_def.add(name)
+                body_out = _walk_stmts(stmt.body, with_def)
+                cur |= body_out
+            elif isinstance(stmt, ast.If):
+                _check_expr(stmt.test, cur)
+                if _is_dead_if_test(stmt.test):
+                    else_out = _walk_stmts(stmt.orelse, cur)
+                    cur |= else_out
+                else:
+                    body_out = _walk_stmts(stmt.body, cur)
+                    else_out = _walk_stmts(stmt.orelse, cur)
+                    cur |= body_out | else_out
+            elif isinstance(stmt, ast.While):
+                _check_expr(stmt.test, cur)
+                body_out = _walk_stmts(stmt.body, cur)
+                else_out = _walk_stmts(stmt.orelse, cur)
+                cur |= body_out | else_out
+            elif isinstance(stmt, ast.Try) or (hasattr(ast, "TryStar") and isinstance(stmt, ast.TryStar)):
+                body_out = _walk_stmts(stmt.body, cur)
+                merged = set(cur) | body_out
+                for handler in stmt.handlers:
+                    if handler.type is not None:
+                        _check_expr(handler.type, merged)
+                    h_def = set(merged)
+                    if handler.name:
+                        h_def.add(handler.name)
+                    merged |= _walk_stmts(handler.body, h_def)
+                merged |= _walk_stmts(stmt.orelse, body_out)
+                merged |= _walk_stmts(stmt.finalbody, merged)
+                cur = merged
+            elif isinstance(stmt, ast.Expr):
+                _check_expr(stmt.value, cur)
+            elif isinstance(stmt, ast.Assert):
+                _check_expr(stmt.test, cur)
+                _check_expr(stmt.msg, cur)
+            elif isinstance(stmt, ast.Raise):
+                _check_expr(stmt.exc, cur)
+                _check_expr(stmt.cause, cur)
+            elif isinstance(stmt, ast.Delete):
+                for t in stmt.targets:
+                    for lhs_expr in _collect_non_name_target_exprs(t):
+                        _check_expr(lhs_expr, cur)
+            elif isinstance(stmt, ast.Return):
+                _check_expr(stmt.value, cur)
+        return cur
+
+    _walk_stmts(tree.body, _DEFAULT_DEFINED_NAMES)
+    return sorted((lineno, name, def_line) for (lineno, name), def_line in found.items())
+
+
+def format_top_level_use_before_def(issues: Iterable[Tuple[int, str, int]]) -> str:
+    return "\n".join(
+        f"- line {use_line}: '{name}' is referenced at module scope before it is defined at line {def_line} "
+        "(would raise NameError at runtime; py_compile does not catch this)."
+        for use_line, name, def_line in issues
+    )
+
+
 __all__ = [
     "CHECKED_MODULES",
     "KNOWN_HINTS",
     "find_unresolved_attributes",
     "format_unresolved_attributes",
+    "find_top_level_use_before_def",
+    "format_top_level_use_before_def",
     "stage_tracker_advisory",
 ]

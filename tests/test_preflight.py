@@ -3,7 +3,9 @@ import textwrap
 import pytest
 
 from compute_engine.preflight import (
+    find_top_level_use_before_def,
     find_unresolved_attributes,
+    format_top_level_use_before_def,
     format_unresolved_attributes,
     stage_tracker_advisory,
 )
@@ -119,3 +121,75 @@ def test_invalid_escape_scripts_do_not_emit_syntax_warnings(recwarn):
     script = 'import numpy as np\npat = "\\\\D+"\nbad = "\\D+"\nprint(np.pi, pat, bad)\n'
     assert find_unresolved_attributes(script) == []
     assert not [w for w in recwarn if issubclass(w.category, SyntaxWarning)]
+
+
+def test_top_level_use_before_def_catches_smoke_regression():
+    script = _src(
+        """
+        import os
+        TAG = 'smoke' if SMOKE else 'full'
+        print(TAG)
+        SMOKE = os.environ.get('SMOKE') == '1'
+        """
+    )
+    issues = find_top_level_use_before_def(script)
+    assert issues == [(2, "SMOKE", 4)]
+    msg = format_top_level_use_before_def(issues)
+    assert "line 2" in msg
+    assert "'SMOKE'" in msg
+    assert "line 4" in msg
+
+
+def test_top_level_use_before_def_allows_valid_patterns():
+    # Function body referencing a constant defined later
+    fn_late = _src(
+        """
+        def f():
+            return SMOKE
+        SMOKE = 1
+        print(f())
+        """
+    )
+    assert find_top_level_use_before_def(fn_late) == []
+
+    # Comprehension variable shadowing a later module global
+    comp_shadow = _src(
+        """
+        xs = [SMOKE for SMOKE in range(3)]
+        SMOKE = 1
+        print(xs, SMOKE)
+        """
+    )
+    assert find_top_level_use_before_def(comp_shadow) == []
+
+    # Lambda body referencing a later module global
+    lam_late = _src(
+        """
+        fn = lambda: SMOKE
+        SMOKE = 2
+        print(fn())
+        """
+    )
+    assert find_top_level_use_before_def(lam_late) == []
+
+    # Star import bails out safely
+    star_imp = _src(
+        """
+        from math import *
+        x = SMOKE
+        SMOKE = 3
+        """
+    )
+    assert find_top_level_use_before_def(star_imp) == []
+
+    # Variable defined inside an if/else branch before later use
+    branch_def = _src(
+        """
+        if True:
+            SMOKE = True
+        else:
+            SMOKE = False
+        TAG = 'smoke' if SMOKE else 'full'
+        """
+    )
+    assert find_top_level_use_before_def(branch_def) == []
