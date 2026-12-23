@@ -244,12 +244,13 @@ def _max_loop_depth(node: ast.AST, depth: int = 0) -> int:
 
 _PERSIST_CALL_NAMES = {
     "dump", "save", "savez", "savez_compressed", "savetxt", "savefig", "to_csv", "to_json",
-    "to_parquet", "write", "write_text", "writerow", "writerows", "save_stage", "flush",
+    "to_parquet", "write", "write_text", "writerow", "writerows", "save_stage", "save_slice",
+    "record_stage", "mark_done", "save_artifact", "save_checkpoint", "export_npz", "flush",
 }
 
 
 def _writes_incrementally(loop: ast.AST) -> bool:
-    """True when a loop body persists results to disk (json.dump / np.save / savefig / f.write ...)."""
+    """True when a loop body persists results to disk (json.dump / np.save / savefig / StageTracker.save_stage ...)."""
     for node in ast.walk(loop):
         if isinstance(node, ast.Call):
             fn = node.func
@@ -259,25 +260,89 @@ def _writes_incrementally(loop: ast.AST) -> bool:
     return False
 
 
+def _uses_streaming_stage_helper(tree: ast.AST) -> bool:
+    """True when script delegates iteration to StageTracker.run_sweep(...) or StageTracker.iter_sweep(...)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in ("iter_sweep",):
+                return True
+            if node.func.attr == "run_sweep" and not isinstance(node.func.value, ast.Name):
+                return True
+            if node.func.attr == "run_sweep" and isinstance(node.func.value, ast.Name):
+                # Distinguish tracker.run_sweep(...) from user-defined run_sweep(...) function
+                return True
+    return False
+
+
+_POOL_EXECUTOR_NAMES = {
+    "Pool", "ThreadPool", "ProcessPoolExecutor", "ThreadPoolExecutor",
+}
+
+
+def _has_monolithic_pool_map(tree: ast.AST) -> bool:
+    """True when script imports/uses a multiprocessing Pool or concurrent.futures Executor and calls .map/.starmap."""
+    has_pool_ctor = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in ("multiprocessing", "multiprocessing.pool", "concurrent.futures"):
+            if any(a.name in _POOL_EXECUTOR_NAMES or a.name == "*" for a in node.names):
+                has_pool_ctor = True
+        elif isinstance(node, ast.Import):
+            if any(a.name in ("multiprocessing", "concurrent.futures") for a in node.names):
+                has_pool_ctor = True
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+            if name in _POOL_EXECUTOR_NAMES:
+                has_pool_ctor = True
+    if not has_pool_ctor:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in ("map", "starmap"):
+                return True
+    return False
+
+
 def stage_tracker_advisory(script: str, stage_name: Optional[str] = None) -> Optional[str]:
     """
-    Returns a checkpointing tip when the script runs nested sweep loops (depth >= 2) or at least
-    three loops without using ``StageTracker`` / ``save_checkpoint``. Returns ``None`` otherwise.
+    Returns a checkpointing tip when the script runs nested sweep loops (depth >= 2), at least
+    three loops, or a monolithic ``pool.map`` / ``starmap`` sweep without incremental per-slice
+    checkpointing inside a loop. Returns ``None`` otherwise.
     """
     if not script:
-        return None
-    if "StageTracker" in script or "save_checkpoint" in script:
         return None
     try:
         tree = _parse(script)
     except Exception:
         return None
-    loops = [n for n in ast.walk(tree) if isinstance(n, (ast.For, ast.While, ast.AsyncFor))]
-    if _max_loop_depth(tree) < 2 and len(loops) < 3:
+    if _uses_streaming_stage_helper(tree):
         return None
+    loops = [n for n in ast.walk(tree) if isinstance(n, (ast.For, ast.While, ast.AsyncFor))]
     if any(_writes_incrementally(loop) for loop in loops):
         return None
+
+    has_tracker_ref = ("StageTracker" in script) or ("save_checkpoint" in script)
+    has_pool_map = _has_monolithic_pool_map(tree)
+    has_heavy_loops = (_max_loop_depth(tree) >= 2) or (len(loops) >= 3)
+
+    if not has_heavy_loops and not has_pool_map:
+        return None
+
     slug = stage_name or "<stage_name>"
+    if has_tracker_ref:
+        return (
+            "[Checkpoint advisory] StageTracker is referenced, but `save_stage` / `save_checkpoint` is only called "
+            "OUTSIDE your sweep loops (after the entire sweep completes). If the 1800s single-job cap arrives first, "
+            "0 slices will be saved. Move `if tracker.is_done(key): continue` and `tracker.save_stage(key, slice_result)` "
+            f"INSIDE your outer/middle parameter loop (keep each checkpointed slice <= 60-120s) with `stage_name='{slug}'`."
+        )
+    if has_pool_map:
+        return (
+            "[Checkpoint advisory] Monolithic `pool.map` / `starmap` blocks until all tasks finish before writing to disk — "
+            "hitting the 1800s cap loses 100% of completed simulations. Partition tasks into batches (~30-120s each) or "
+            f"stream via `pool.imap_unordered`, saving each batch inside a loop with `StageTracker('{slug}').save_stage(batch_key, rows)` "
+            f"and `stage_name='{slug}'`."
+        )
     return (
         "[Checkpoint advisory] This script runs sweep loops but never checkpoints via StageTracker. "
         "If the 1800s job cap or the end of the nightly CI session arrives first, World C only harvests files "

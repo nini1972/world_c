@@ -346,3 +346,52 @@ def test_oversized_text_artifact_warning_and_stage_mirror_skip(tmp_path):
     rlog = json.loads((author_ws / "world_c_results" / "research_log.json").read_text(encoding="utf-8"))
     assert "large-artifact-warning" in rlog[0]["tags"]
 
+
+def test_timeout_error_message_surfaced_and_child_pid_excluded(tmp_path):
+    from compute_engine.job_spec import JobSpec
+
+    world_a = tmp_path / "world_a"
+    world_c = tmp_path / "world_c"
+    author_ws = world_a / "instances" / "poolside_laguna" / "agent_workspace"
+    author_ws.mkdir(parents=True)
+
+    bridge = EmbassyBridge(
+        world_a_root=str(world_a),
+        world_c_root=str(world_c),
+    )
+
+    job_id = "job_poolside_timeout_test"
+    script = (
+        "import time\n"
+        "from colony_lib.persistence import StageTracker\n"
+        "tracker = StageTracker('timeout_stage')\n"
+        "tracker.save_stage('slice_0', {'r': 0.75})\n"
+        "time.sleep(20)\n"
+    )
+    spec = JobSpec(
+        job_id=job_id,
+        title="Timeout Flush & Report Error Test",
+        lineage_author="poolside_laguna",
+        realm_source="world_a",
+        script_content=script,
+        timeout_seconds=4,
+        stage_name="timeout_stage",
+    )
+    bridge.dispatcher.submit(spec)
+    res = bridge.dispatcher.execute_sync(job_id)
+
+    assert res.status.value == "FAILED"
+    assert res.error_message and "timed out after 4 seconds" in res.error_message
+    assert "child.pid" not in res.artifacts_generated
+    assert not (world_c / "jobs" / job_id / "child.pid").exists()
+    assert "timeout_stage_horizon_certificate.json" in res.artifacts_generated
+
+    bridge.publish_completed_artifacts(job_id, target_realms=["world_a"], lineage_author="poolside_laguna")
+    bridge.write_completion_report(res, spec)
+
+    report_md = (author_ws / "world_c_results" / "REPORT.md").read_text(encoding="utf-8")
+    assert "Errors / Warnings" in report_md
+    assert "timed out after 4 seconds" in report_md
+    assert "Completed Stage Slices Saved:** `1`" in report_md
+
+

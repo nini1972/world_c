@@ -117,6 +117,49 @@ def test_stage_tracker_advisory_silent_when_loop_persists_incrementally():
     assert stage_tracker_advisory(incremental) is None
 
 
+def test_stage_tracker_advisory_fires_when_tracker_only_saved_after_loops():
+    end_only_tracker = _src(
+        """
+        from colony_lib.persistence import StageTracker
+        stage = StageTracker("explosive_sync_phase_diagram")
+        results = {}
+        for topo in ["ER", "BA", "Star"]:
+            for K in range(30):
+                for R0 in range(20):
+                    results[(topo, K, R0)] = K * R0
+        stage.save_stage("final", results)
+        """
+    )
+    tip = stage_tracker_advisory(end_only_tracker, stage_name="explosive_sync_phase_diagram")
+    assert tip is not None
+    assert "OUTSIDE your sweep loops" in tip
+    assert "explosive_sync_phase_diagram" in tip
+
+
+def test_stage_tracker_advisory_fires_for_monolithic_pool_map_but_ignores_pandas_map():
+    pool_script = _src(
+        """
+        from multiprocessing import Pool
+        def sim(x):
+            return x * 2
+        with Pool(4) as pool:
+            out = pool.map(sim, list(range(1440)))
+        """
+    )
+    tip = stage_tracker_advisory(pool_script, stage_name="c21_noise_crossover_v3")
+    assert tip is not None
+    assert "pool.map" in tip
+    assert "c21_noise_crossover_v3" in tip
+
+    pandas_map = _src(
+        """
+        import pandas as pd
+        s = pd.Series([1, 2, 3]).map(lambda v: v + 1)
+        """
+    )
+    assert stage_tracker_advisory(pandas_map) is None
+
+
 def test_invalid_escape_scripts_do_not_emit_syntax_warnings(recwarn):
     script = 'import numpy as np\npat = "\\\\D+"\nbad = "\\D+"\nprint(np.pi, pat, bad)\n'
     assert find_unresolved_attributes(script) == []

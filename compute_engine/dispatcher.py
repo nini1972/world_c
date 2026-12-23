@@ -67,7 +67,7 @@ class ComputeDispatcher:
         excluded = {
             "spec.json", "result.json", "stdout.log", "stderr.log",
             "worker.log", "entrypoint.py", "entrypoint.sh", "spec.json.processed",
-            "REPORT.md", "research_log.json"
+            "REPORT.md", "research_log.json", "child.pid"
         }
 
         def _copy_if_valid(src_file: str, dst_name: str):
@@ -347,6 +347,7 @@ except Exception as err:
         path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if "gstreamer" not in p.lower()]
         env["PATH"] = dll_dir + os.pathsep + sys.base_prefix + os.pathsep + os.pathsep.join(path_parts)
         
+        pid_path = os.path.join(job_dir, "child.pid")
         try:
             with open(log_out_path, "w", encoding="utf-8") as f_out, \
                  open(log_err_path, "w", encoding="utf-8") as f_err:
@@ -358,6 +359,11 @@ except Exception as err:
                     stderr=f_err
                 )
                 try:
+                    with open(pid_path, "w", encoding="utf-8") as pf:
+                        pf.write(str(p.pid))
+                except Exception:
+                    pass
+                try:
                     p.wait(timeout=spec.timeout_seconds)
                     result.exit_code = p.returncode
                     result.status = JobStatus.COMPLETED if p.returncode == 0 else JobStatus.FAILED
@@ -365,7 +371,7 @@ except Exception as err:
                     # Graceful asymptotic shutdown: allow StageTracker SIGTERM handler to flush checkpoints
                     try:
                         p.terminate()
-                        p.wait(timeout=3.0)
+                        p.wait(timeout=8.0)
                     except Exception:
                         try:
                             p.kill()
@@ -380,6 +386,12 @@ except Exception as err:
         except Exception as e:
             result.status = JobStatus.FAILED
             result.error_message = str(e)
+        finally:
+            try:
+                if os.path.exists(pid_path):
+                    os.remove(pid_path)
+            except Exception:
+                pass
             
         result.finished_at = time.time()
         result.execution_time_seconds = result.finished_at - (result.started_at or result.finished_at)
@@ -426,7 +438,8 @@ except Exception as err:
         artifacts = []
         excluded_files = {
             "spec.json", "result.json", "stdout.log", "stderr.log",
-            "worker.log", "entrypoint.py", "entrypoint.sh", "spec.json.processed"
+            "worker.log", "entrypoint.py", "entrypoint.sh", "spec.json.processed",
+            "child.pid"
         }
         valid_extensions = (
             ".png", ".jpg", ".jpeg", ".svg", ".gif", ".pdf",

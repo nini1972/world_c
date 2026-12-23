@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import time
+import signal
 import shutil
 import json
 import argparse
@@ -319,9 +320,17 @@ class EmbassyBridge:
             art_items.append(f"- `{base_name}` (delivered to `world_c_results/{base_name}` and `world_c/artifacts/{result.job_id}/{base_name}`)")
         art_list = "\n".join(art_items) or "*(None)*"
         
+        err_parts = []
+        if getattr(result, "error_message", None) and result.error_message.strip():
+            err_parts.append(result.error_message.strip())
+        if result.stderr_tail and result.stderr_tail.strip():
+            st = result.stderr_tail.strip()
+            if not err_parts or st not in err_parts[0]:
+                err_parts.append(st)
         err_block = ""
-        if result.stderr_tail.strip():
-            err_block = f"### ⚠️ Errors / Warnings:\n```\n{result.stderr_tail.strip()}\n```\n\n---\n"
+        if err_parts:
+            joined_err = "\n\n".join(err_parts)
+            err_block = f"### ⚠️ Errors / Warnings:\n```\n{joined_err}\n```\n\n---\n"
 
         nan_reasons = _detect_numerical_corruption(
             result.stdout_tail,
@@ -577,17 +586,47 @@ class EmbassyBridge:
                     safe_print(f"[Embassy Bridge] Executing still-queued job '{jid}' synchronously during reconciliation...")
                     res = self.dispatcher.execute_sync(jid)
 
-                # If running, wait up to remaining timeout
+                # If running, wait up to remaining reconciliation timeout (or job's own timeout_seconds + grace)
+                job_limit = float(getattr(spec, "timeout_seconds", 1800) or 1800) + 15.0
                 while os.path.exists(res_file):
                     res = self.dispatcher.get_result(jid)
                     if res and res.status == JobStatus.RUNNING:
-                        if (time.time() - start_wait) < timeout:
+                        within_reconcile = (time.time() - start_wait) < timeout
+                        within_job_cap = (not res.started_at) or ((time.time() - float(res.started_at)) < job_limit)
+                        if within_reconcile and within_job_cap:
                             time.sleep(1.0)
                             continue
                     break
-                    
+
                 res = self.dispatcher.get_result(jid)
-                # If still marked RUNNING after timeout (e.g. background worker killed at CI step boundary or exceeded CI window),
+                # If still RUNNING when the window closes, send SIGTERM to child.pid first so StageTracker's
+                # signal handler can flush incremental state/arrays/certificates before CI tears down processes.
+                if res and res.status == JobStatus.RUNNING:
+                    pid_path = os.path.join(jdir, "child.pid")
+                    signaled = False
+                    if os.path.isfile(pid_path):
+                        try:
+                            with open(pid_path, "r", encoding="utf-8") as pf:
+                                child_pid = int(pf.read().strip())
+                            os.kill(child_pid, signal.SIGTERM)
+                            signaled = True
+                        except Exception:
+                            pass
+                    if signaled:
+                        grace_deadline = time.time() + 8.0
+                        while time.time() < grace_deadline:
+                            res_now = self.dispatcher.get_result(jid)
+                            if res_now and res_now.status != JobStatus.RUNNING:
+                                res = res_now
+                                break
+                            if not os.path.exists(pid_path):
+                                time.sleep(0.3)
+                                res = self.dispatcher.get_result(jid) or res
+                                break
+                            time.sleep(0.25)
+
+                res = self.dispatcher.get_result(jid)
+                # If still marked RUNNING after graceful SIGTERM window (e.g. background worker killed at CI step boundary),
                 # harvest partial logs and artifacts so the job never vanishes without a report.
                 if res and res.status == JobStatus.RUNNING:
                     log_out_path = os.path.join(jdir, "stdout.log")
@@ -598,11 +637,27 @@ class EmbassyBridge:
                     if os.path.exists(log_err_path):
                         with open(log_err_path, "r", encoding="utf-8", errors="replace") as f:
                             res.stderr_tail = f.read()[-2000:]
+                    excluded_harvest = {
+                        "spec.json", "result.json", "stdout.log", "stderr.log",
+                        "worker.log", "entrypoint.py", "entrypoint.sh", "spec.json.processed",
+                        "child.pid",
+                    }
+                    stage_dir = self.dispatcher._resolve_stage_dir(spec)
+                    os.makedirs(stage_dir, exist_ok=True)
                     artifacts = []
                     for root, _, files in os.walk(jdir):
                         for file in files:
-                            if file.endswith((".png", ".jpg", ".csv", ".json", ".npz", ".npy", ".h5", ".parquet")) and file not in ["spec.json", "result.json"]:
-                                artifacts.append(os.path.relpath(os.path.join(root, file), jdir))
+                            if file in excluded_harvest:
+                                continue
+                            if file.endswith((".png", ".jpg", ".csv", ".json", ".npz", ".npy", ".h5", ".parquet")):
+                                rel_art = os.path.relpath(os.path.join(root, file), jdir)
+                                if rel_art not in artifacts and os.path.basename(file) not in {os.path.basename(a) for a in artifacts}:
+                                    artifacts.append(rel_art)
+                                if getattr(spec, "stage_name", None) and file.endswith((".npz", ".npy", ".json", ".csv", ".h5", ".parquet")):
+                                    try:
+                                        shutil.copy2(os.path.join(root, file), os.path.join(stage_dir, file))
+                                    except Exception:
+                                        pass
                     res.artifacts_generated = artifacts
                     res.finished_at = time.time()
                     res.execution_time_seconds = res.finished_at - (res.started_at or res.finished_at)
@@ -613,8 +668,8 @@ class EmbassyBridge:
                         res.status = JobStatus.FAILED
                         note = (
                             f"[World C CI Reconciliation Notice] Job '{jid}' was still in RUNNING state when the CI workflow step "
-                            f"concluded after {res.execution_time_seconds:.1f}s (background worker interrupted at step boundary or exceeded "
-                            f"reconciliation window). Harvested {len(artifacts)} partial artifact(s)."
+                            f"concluded after {res.execution_time_seconds:.1f}s (graceful shutdown attempted; background worker interrupted "
+                            f"at step boundary or exceeded reconciliation window). Harvested {len(artifacts)} partial artifact(s)."
                         )
                         res.stderr_tail = (res.stderr_tail.strip() + "\n" + note).strip()
                     self.dispatcher._save_result(res)
