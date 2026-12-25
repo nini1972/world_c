@@ -347,6 +347,62 @@ def test_oversized_text_artifact_warning_and_stage_mirror_skip(tmp_path):
     assert "large-artifact-warning" in rlog[0]["tags"]
 
 
+def test_pretty_printed_oversized_json_is_auto_compacted_below_threshold(tmp_path):
+    from compute_engine.job_spec import JobSpec
+
+    world_a = tmp_path / "world_a"
+    world_c = tmp_path / "world_c"
+    author_ws = world_a / "instances" / "expedition_plastic_dormancy" / "agent_workspace"
+    author_ws.mkdir(parents=True)
+
+    bridge = EmbassyBridge(
+        world_a_root=str(world_a),
+        world_c_root=str(world_c),
+    )
+
+    job_id = "job_plastic_dormancy_indent_json"
+    # Pretty-printed nested integer grid: ~400 KB with indent=2 (>25k lines), <35 KB when compacted
+    script = (
+        "import json, os\n"
+        "grid = [[[[i % 3 for i in range(4)] for _ in range(5)] for _ in range(15)] for _ in range(45)]\n"
+        "payload = {'L': 24, 'T': 600, 'phase_mode': grid}\n"
+        "with open('phase8_metrics.json', 'w', encoding='utf-8') as f:\n"
+        "    json.dump(payload, f, indent=2)\n"
+        "assert os.path.getsize('phase8_metrics.json') > 260000\n"
+        "print('saved')\n"
+    )
+    spec = JobSpec(
+        job_id=job_id,
+        title="Phase VIII Pretty JSON Compaction Test",
+        lineage_author="expedition_plastic_dormancy",
+        realm_source="world_a",
+        script_content=script,
+        stage_name="phase8_fitness_spatial",
+    )
+    bridge.dispatcher.submit(spec)
+    res = bridge.dispatcher.execute_sync(job_id)
+    assert res.exit_code == 0
+
+    bridge.publish_completed_artifacts(job_id, target_realms=["world_a"], lineage_author="expedition_plastic_dormancy")
+    bridge.write_completion_report(res, spec)
+
+    shared_copy = world_a / "instances" / "shared_space" / "world_c" / "artifacts" / job_id / "phase8_metrics.json"
+    ws_copy = author_ws / "world_c_results" / "phase8_metrics.json"
+    stage_copy = author_ws / "world_c_results" / "stages" / "phase8_fitness_spatial" / "phase8_metrics.json"
+
+    assert shared_copy.exists() and ws_copy.exists() and stage_copy.exists()
+    assert shared_copy.stat().st_size < 40_000
+    assert len(shared_copy.read_text(encoding="utf-8").splitlines()) == 1
+
+    loaded = json.loads(ws_copy.read_text(encoding="utf-8"))
+    assert loaded["L"] == 24 and len(loaded["phase_mode"]) == 45
+
+    ws_report = (author_ws / "world_c_results" / "REPORT.md").read_text(encoding="utf-8")
+    assert "OVERSIZED TEXT ARTIFACT" not in ws_report
+    rlog = json.loads((author_ws / "world_c_results" / "research_log.json").read_text(encoding="utf-8"))
+    assert "large-artifact-warning" not in rlog[0]["tags"]
+
+
 def test_timeout_error_message_surfaced_and_child_pid_excluded(tmp_path):
     from compute_engine.job_spec import JobSpec
 

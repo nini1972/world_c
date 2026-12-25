@@ -15,6 +15,39 @@ from .job_spec import JobSpec, JobStatus, JobResult
 
 
 MAX_STAGE_MIRROR_TEXT_BYTES = 250_000
+MAX_COMPACTABLE_JSON_BYTES = 50_000_000
+
+
+def compact_oversized_json_file(file_path: str, threshold_bytes: int = MAX_STAGE_MIRROR_TEXT_BYTES) -> bool:
+    """
+    Re-serializes pretty-printed (multi-line) non-checkpoint JSON files exceeding ``threshold_bytes``
+    using compact ``separators=(',', ':')`` so dense numeric arrays formatted with ``indent=2``
+    do not bloat git commits by tens of thousands of lines while remaining 100% ``json.load``-identical.
+    Returns True if ``file_path`` was rewritten smaller.
+    """
+    base = os.path.basename(file_path)
+    if not base.endswith(".json") or base.endswith(("_state.json", "_horizon_certificate.json")):
+        return False
+    try:
+        orig_size = os.path.getsize(file_path)
+        if orig_size <= threshold_bytes or orig_size > MAX_COMPACTABLE_JSON_BYTES:
+            return False
+        with open(file_path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        if "\n" not in raw and "\r" not in raw:
+            return False
+        parsed = json.loads(raw)
+        compacted = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False, allow_nan=True) + "\n"
+        new_bytes = compacted.encode("utf-8")
+        if len(new_bytes) >= orig_size:
+            return False
+        tmp_path = f"{file_path}.compact_tmp"
+        with open(tmp_path, "wb") as out_fh:
+            out_fh.write(new_bytes)
+        os.replace(tmp_path, file_path)
+        return True
+    except Exception:
+        return False
 
 
 def _slugify_stage(text: str) -> str:
@@ -451,12 +484,14 @@ except Exception as err:
                 if file in excluded_files:
                     continue
                 if file.endswith(valid_extensions):
-                    rel_art = os.path.relpath(os.path.join(root, file), job_dir)
+                    full_path = os.path.join(root, file)
+                    if file.endswith(".json"):
+                        compact_oversized_json_file(full_path, threshold_bytes=MAX_STAGE_MIRROR_TEXT_BYTES)
+                    rel_art = os.path.relpath(full_path, job_dir)
                     if rel_art not in artifacts and os.path.basename(file) not in {os.path.basename(a) for a in artifacts}:
                         artifacts.append(rel_art)
                     # Mirror generated data/checkpoint artifacts into the persistent stage_dir if stage_name is set
                     if spec.stage_name and file.endswith((".npz", ".npy", ".json", ".csv", ".h5", ".hdf5", ".parquet")):
-                        full_path = os.path.join(root, file)
                         is_stage_ckpt = file.endswith(("_state.json", "_horizon_certificate.json"))
                         should_mirror = True
                         if file.endswith((".json", ".csv")) and not is_stage_ckpt:

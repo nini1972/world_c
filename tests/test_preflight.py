@@ -3,9 +3,14 @@ import textwrap
 import pytest
 
 from compute_engine.preflight import (
+    find_invalid_call_kwargs,
+    find_misused_stage_tracker,
     find_top_level_use_before_def,
+    find_undefined_names,
     find_unresolved_attributes,
+    format_invalid_call_kwargs,
     format_top_level_use_before_def,
+    format_undefined_names,
     format_unresolved_attributes,
     stage_tracker_advisory,
 )
@@ -236,3 +241,146 @@ def test_top_level_use_before_def_allows_valid_patterns():
         """
     )
     assert find_top_level_use_before_def(branch_def) == []
+
+
+def test_find_undefined_names_catches_unimported_stats_and_inside_function():
+    script = _src(
+        """
+        import numpy as np
+        xs = np.arange(10, dtype=float)
+        ys = 2.0 * xs + 1.0
+        slope, intercept, r_val, p_val, std_err = stats.linregress(xs, ys)
+        def helper(a):
+            return nx.from_numpy_array(a)
+        def unused_dead_helper(a):
+            return stale_unreferenced_var + 1
+        print(helper(np.eye(2)))
+        """
+    )
+    findings = find_undefined_names(script)
+    assert [(f["lineno"], f["name"]) for f in findings] == [(4, "stats"), (6, "nx")]
+    formatted = format_undefined_names(findings)
+    assert "from scipy import stats" in formatted
+    assert "import networkx as nx" in formatted
+
+
+def test_find_undefined_names_allows_valid_python_scopes():
+    valid = _src(
+        """
+        from __future__ import annotations
+        import os
+        from typing import TYPE_CHECKING
+        import numpy as np
+
+        def init_state() -> UnimportedTypeAnnotationAllowedWithFuture:
+            global GLOBAL_STATE
+            GLOBAL_STATE = {"ok": True}
+
+        class Experiment:
+            BASE = 3
+            DERIVED = BASE * 2
+
+            def run(self, n: int) -> list[int]:
+                pairs = [(i, j) for i in range(n) for j in range(i) if (last := i + j) >= 0]
+                try:
+                    with open(os.devnull, "w") as fh:
+                        fh.write(str(len(pairs)))
+                except OSError as err:
+                    print(err)
+                return [x + LATE_CONST for x, _ in pairs] + [last]
+
+        if TYPE_CHECKING:
+            only_for_type_checker( FooBar )
+
+        LATE_CONST = 10
+        init_state()
+        print(GLOBAL_STATE, np.pi, Experiment().run(4))
+        """
+    )
+    assert find_undefined_names(valid) == []
+    assert find_undefined_names("from math import *\nprint(sin(1.0))\n") == []
+
+
+def test_find_invalid_call_kwargs_catches_scipy_laplacian_sym_and_networkx_kwarg():
+    pytest.importorskip("scipy")
+    bad_script = _src(
+        """
+        import numpy as np
+        import networkx as nx
+        from scipy.sparse.csgraph import laplacian
+        A = np.eye(4)
+        L = laplacian(A, sym=True)
+        G = nx.erdos_renyi_graph(10, 0.3, seed=1)
+        nx.double_edge_swap(G, nswap=1, bogus_kw=True)
+        """
+    )
+    findings = find_invalid_call_kwargs(bad_script)
+    assert [(f["lineno"], f["expr"], f["bad_kwarg"]) for f in findings] == [
+        (5, "laplacian", "sym"),
+        (7, "nx.double_edge_swap", "bogus_kw"),
+    ]
+    assert "symmetrized" in findings[0]["hint"]
+    assert "unexpected keyword argument `sym`" in format_invalid_call_kwargs(findings)
+
+    good_script = _src(
+        """
+        import numpy as np
+        import networkx as nx
+        from scipy.sparse.csgraph import laplacian
+        from colony_lib.dynamics import simulate_kuramoto
+
+        A = np.ones((6, 6)) - np.eye(6)
+        L = laplacian(A, normed=True, symmetrized=True)
+        G = nx.watts_strogatz_graph(12, 4, 0.2, seed=0)
+        nx.double_edge_swap(G, nswap=2, max_tries=50, seed=0)
+        res = simulate_kuramoto(N=6, K=1.5, A=A, T=10.0, dt=0.05)
+
+        def laplacian(M, sym=True):
+            return M
+        laplacian(A, sym=True)
+        """
+    )
+    assert find_invalid_call_kwargs(good_script) == []
+
+
+def test_find_misused_stage_tracker_catches_dead_import_and_end_only_save():
+    dead_import = _src(
+        """
+        from colony_lib.persistence import StageTracker
+        out = {}
+        for topo in ["all_to_all", "ring", "scale_free"]:
+            for N in [10, 20, 50]:
+                out[(topo, N)] = N
+        """
+    )
+    err_dead = find_misused_stage_tracker(dead_import, stage_name="kuramoto_fss")
+    assert err_dead is not None
+    assert "never called anywhere" in err_dead
+    assert "kuramoto_fss" in err_dead
+
+    end_only = _src(
+        """
+        from colony_lib.persistence import StageTracker
+        tracker = StageTracker("demo_stage")
+        out = {}
+        for a in range(5):
+            for b in range(5):
+                out[f"{a}_{b}"] = a + b
+        tracker.save_stage("final", out)
+        """
+    )
+    err_end = find_misused_stage_tracker(end_only, stage_name="demo_stage")
+    assert err_end is not None
+    assert "OUTSIDE your sweep loops" in err_end
+
+    proper = _src(
+        """
+        from colony_lib.persistence import StageTracker
+        tracker = StageTracker("demo_stage")
+        for a in range(5):
+            for b in range(5):
+                tracker.save_stage(f"{a}_{b}", a + b)
+        """
+    )
+    assert find_misused_stage_tracker(proper, stage_name="demo_stage") is None
+    assert find_misused_stage_tracker("for a in range(3):\n    for b in range(3):\n        pass\n") is None

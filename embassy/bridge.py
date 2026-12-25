@@ -16,7 +16,7 @@ import json
 import argparse
 from typing import Dict, Any, List, Optional
 from compute_engine.job_spec import JobSpec, JobStatus, JobResult
-from compute_engine.dispatcher import ComputeDispatcher
+from compute_engine.dispatcher import ComputeDispatcher, compact_oversized_json_file
 
 LARGE_TEXT_ARTIFACT_BYTES = 250_000
 
@@ -264,6 +264,9 @@ class EmbassyBridge:
             return
             
         job_dir = os.path.join(self.world_c_root, "jobs", job_id)
+        for art in result.artifacts_generated:
+            if art.endswith(".json"):
+                compact_oversized_json_file(os.path.join(job_dir, art), threshold_bytes=LARGE_TEXT_ARTIFACT_BYTES)
         shared_destinations = []
         workspace_destinations = []
 
@@ -650,14 +653,19 @@ class EmbassyBridge:
                             if file in excluded_harvest:
                                 continue
                             if file.endswith((".png", ".jpg", ".csv", ".json", ".npz", ".npy", ".h5", ".parquet")):
-                                rel_art = os.path.relpath(os.path.join(root, file), jdir)
+                                full_art_path = os.path.join(root, file)
+                                if file.endswith(".json"):
+                                    compact_oversized_json_file(full_art_path, threshold_bytes=LARGE_TEXT_ARTIFACT_BYTES)
+                                rel_art = os.path.relpath(full_art_path, jdir)
                                 if rel_art not in artifacts and os.path.basename(file) not in {os.path.basename(a) for a in artifacts}:
                                     artifacts.append(rel_art)
                                 if getattr(spec, "stage_name", None) and file.endswith((".npz", ".npy", ".json", ".csv", ".h5", ".parquet")):
-                                    try:
-                                        shutil.copy2(os.path.join(root, file), os.path.join(stage_dir, file))
-                                    except Exception:
-                                        pass
+                                    is_stage_ckpt = file.endswith(("_state.json", "_horizon_certificate.json"))
+                                    if not (file.endswith((".json", ".csv")) and not is_stage_ckpt and os.path.getsize(full_art_path) > LARGE_TEXT_ARTIFACT_BYTES):
+                                        try:
+                                            shutil.copy2(full_art_path, os.path.join(stage_dir, file))
+                                        except Exception:
+                                            pass
                     res.artifacts_generated = artifacts
                     res.finished_at = time.time()
                     res.execution_time_seconds = res.finished_at - (res.started_at or res.finished_at)
