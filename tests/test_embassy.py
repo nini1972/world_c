@@ -451,3 +451,94 @@ def test_timeout_error_message_surfaced_and_child_pid_excluded(tmp_path):
     assert "Completed Stage Slices Saved:** `1`" in report_md
 
 
+def test_embassy_bridge_flags_empty_json_artifacts(tmp_path):
+    from compute_engine.job_spec import JobSpec, JobResult, JobStatus
+
+    world_a = tmp_path / "world_a"
+    world_c = tmp_path / "world_c"
+    author_ws = world_a / "instances" / "poolside_laguna" / "agent_workspace"
+    author_ws.mkdir(parents=True)
+
+    bridge = EmbassyBridge(
+        world_a_root=str(world_a),
+        world_c_root=str(world_c),
+    )
+
+    # Case 1: Empty non-checkpoint JSON artifacts trigger banner and tag
+    job_empty_id = "job_poolside_empty_json"
+    job_empty_dir = world_c / "jobs" / job_empty_id
+    job_empty_dir.mkdir(parents=True)
+    (job_empty_dir / "empty_obj.json").write_text("{}", encoding="utf-8")
+    (job_empty_dir / "empty_list.json").write_text("[]\n", encoding="utf-8")
+    (job_empty_dir / "zero_bytes.json").write_text("", encoding="utf-8")
+
+    spec_empty = JobSpec(
+        job_id=job_empty_id,
+        title="Empty JSON Warning Test",
+        lineage_author="poolside_laguna",
+        realm_source="world_a",
+        script_content="print('ok')",
+    )
+    res_empty = JobResult(
+        job_id=job_empty_id,
+        status=JobStatus.COMPLETED,
+        exit_code=0,
+        started_at=100.0,
+        finished_at=102.0,
+        execution_time_seconds=2.0,
+        stdout_tail="ok",
+        stderr_tail="",
+        artifacts_generated=["empty_obj.json", "empty_list.json", "zero_bytes.json"],
+    )
+    bridge.write_completion_report(res_empty, spec_empty)
+
+    shared_report = world_a / "instances" / "shared_space" / "world_c" / "reports" / f"world_c_{job_empty_id}_REPORT.md"
+    ws_report = author_ws / "world_c_results" / "REPORT.md"
+    for rpt_path in (shared_report, ws_report):
+        txt = rpt_path.read_text(encoding="utf-8")
+        assert "EMPTY JSON ARTIFACT DETECTED" in txt
+        assert "empty_obj.json" in txt
+        assert "empty_list.json" in txt
+        assert "zero_bytes.json" in txt
+
+    rlog = json.loads((author_ws / "world_c_results" / "research_log.json").read_text(encoding="utf-8"))
+    empty_entry = [e for e in rlog if e["job_id"] == job_empty_id][0]
+    assert "empty-artifact-warning" in empty_entry["tags"]
+
+    # Case 2: Valid JSON + empty checkpoint *_state.json must NOT trigger warning or tag
+    job_ok_id = "job_poolside_valid_json"
+    job_ok_dir = world_c / "jobs" / job_ok_id
+    job_ok_dir.mkdir(parents=True)
+    (job_ok_dir / "valid.json").write_text('{"k": 1}', encoding="utf-8")
+    (job_ok_dir / "demo_state.json").write_text("{}", encoding="utf-8")
+
+    spec_ok = JobSpec(
+        job_id=job_ok_id,
+        title="Valid JSON + Checkpoint Test",
+        lineage_author="poolside_laguna",
+        realm_source="world_a",
+        script_content="print('ok')",
+    )
+    res_ok = JobResult(
+        job_id=job_ok_id,
+        status=JobStatus.COMPLETED,
+        exit_code=0,
+        started_at=110.0,
+        finished_at=112.0,
+        execution_time_seconds=2.0,
+        stdout_tail="ok",
+        stderr_tail="",
+        artifacts_generated=["valid.json", "demo_state.json"],
+    )
+    bridge.write_completion_report(res_ok, spec_ok)
+
+    ok_shared_report = world_a / "instances" / "shared_space" / "world_c" / "reports" / f"world_c_{job_ok_id}_REPORT.md"
+    ok_ws_report = author_ws / "world_c_results" / "REPORT.md"
+    assert "EMPTY JSON ARTIFACT DETECTED" not in ok_shared_report.read_text(encoding="utf-8")
+    assert "EMPTY JSON ARTIFACT DETECTED" not in ok_ws_report.read_text(encoding="utf-8")
+
+    rlog2 = json.loads((author_ws / "world_c_results" / "research_log.json").read_text(encoding="utf-8"))
+    ok_entry = [e for e in rlog2 if e["job_id"] == job_ok_id][0]
+    assert "empty-artifact-warning" not in ok_entry["tags"]
+
+

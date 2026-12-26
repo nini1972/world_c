@@ -29,7 +29,11 @@ def _kuramoto_rhs_all_to_all(theta: np.ndarray, omega: np.ndarray, K: float, N: 
 
 @njit(fastmath=True)
 def _kuramoto_rhs_matrix(theta: np.ndarray, omega: np.ndarray, A: np.ndarray, K: float, N: int) -> np.ndarray:
-    """Computes d(theta)/dt for general network topology matrix A in O(N^2)."""
+    """Computes d(theta)/dt for general network topology matrix A in O(N^2).
+
+    Coupling normalization: d(theta_i)/dt = omega_i + (K / N) * sum_j A[i, j] * sin(theta_j - theta_i).
+    Note the 1/N factor (NOT raw K and NOT K/k_bar, unlike continuation_kuramoto).
+    """
     dtheta = np.copy(omega)
     for i in range(N):
         s = 0.0
@@ -130,6 +134,15 @@ class KuramotoEnsemble:
         KuramotoEnsemble(n_oscillators=200, natural_frequencies=omega, coupling_matrix=A)
     and legacy positional initialization:
         KuramotoEnsemble(N, K, natural_frequencies, dt)
+
+    Coupling normalization:
+        - All-to-all (coupling_matrix=None): dtheta_i/dt = omega_i + (K/N) * sum_j sin(theta_j - theta_i)
+          = omega_i + K * r * sin(psi - theta_i).
+        - Network matrix (coupling_matrix=A): dtheta_i/dt = omega_i + (K/N) * sum_j A_ij * sin(theta_j - theta_i).
+          Normalized by 1/N, NOT raw K and NOT K/k_bar (unlike continuation_kuramoto, which divides
+          non-complete graphs by mean degree k_bar). To match raw coupling K_raw * sum_j A_ij sin(...),
+          pass K = N * K_raw (or coupling_matrix = N * A); to match mean-degree coupling
+          (K_deg / k_bar) * sum_j A_ij sin(...), pass K = (N / k_bar) * K_deg.
     """
     def __init__(
         self,
@@ -401,6 +414,15 @@ def simulate_kuramoto(
     steady-state order parameter, and susceptibility.
     Supports passing an adjacency matrix or NetworkX graph as the first positional arg,
     `T=` or `steps=` aliases, and array-protocol conversion on the returned KuramotoResult.
+
+    Coupling normalization:
+        - All-to-all (coupling_matrix=None): dtheta_i/dt = omega_i + (K/N) * sum_j sin(theta_j - theta_i)
+          = omega_i + K * r * sin(psi - theta_i).
+        - Network matrix (coupling_matrix=A): dtheta_i/dt = omega_i + (K/N) * sum_j A_ij * sin(theta_j - theta_i).
+          Normalized by 1/N, NOT raw K and NOT K/k_bar (unlike continuation_kuramoto, which normalizes
+          non-complete graphs by mean degree k_bar). To match raw unnormalized coupling
+          K_raw * sum_j A_ij sin(...), pass K = N * K_raw (or coupling_matrix = N * A); to match
+          mean-degree coupling (K_deg / k_bar) * sum_j A_ij sin(...), pass K = (N / k_bar) * K_deg.
     """
     from scipy import sparse as _sp
     if hasattr(n_oscillators, "nodes"):
@@ -521,6 +543,14 @@ def vectorized_kuramoto(
     High-performance vectorized Kuramoto simulation matching agent expectations.
     Returns dictionary with 'R' (steady-state time series), 'r_series' (full series),
     'mean_R', and 'var_R'.
+
+    Coupling normalization (via KuramotoEnsemble):
+        - All-to-all (coupling_matrix=None): dtheta_i/dt = omega_i + (K/N) * sum_j sin(theta_j - theta_i)
+          = omega_i + K * r * sin(psi - theta_i).
+        - Network matrix (coupling_matrix=A): dtheta_i/dt = omega_i + (K/N) * sum_j A_ij * sin(theta_j - theta_i).
+          Normalized by 1/N, NOT raw K and NOT K/k_bar (unlike continuation_kuramoto). To match raw
+          coupling K_raw * sum_j A_ij sin(...), pass K = N * K_raw (or coupling_matrix = N * A); to match
+          mean-degree coupling (K_deg / k_bar) * sum_j A_ij sin(...), pass K = (N / k_bar) * K_deg.
     """
     freqs = omega if omega is not None else natural_frequencies
     if N is not None:

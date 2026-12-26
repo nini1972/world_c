@@ -99,6 +99,34 @@ def _detect_oversized_text_artifacts(
     return oversized
 
 
+def _detect_empty_json_artifacts(
+    job_dir: Optional[str],
+    artifacts: Optional[List[str]],
+) -> List[str]:
+    """Detects empty non-checkpoint JSON artifacts (`{}`, `[]`, `null`, or 0 bytes)."""
+    if not job_dir or not artifacts or not os.path.isdir(job_dir):
+        return []
+    empties: List[str] = []
+    for art in artifacts:
+        if not art.endswith(".json"):
+            continue
+        if art.endswith(("_state.json", "_horizon_certificate.json")):
+            continue
+        ap = os.path.join(job_dir, art)
+        try:
+            if not os.path.isfile(ap):
+                continue
+            sz = os.path.getsize(ap)
+            if sz <= 64:
+                with open(ap, "r", encoding="utf-8", errors="ignore") as f:
+                    stripped = f.read().strip()
+                if sz == 0 or stripped in ("", "{}", "[]", "null"):
+                    empties.append(f"`{os.path.basename(art)}` ({sz} bytes, empty `{stripped or '0-byte'}`)")
+        except OSError:
+            pass
+    return empties
+
+
 def _is_stage_checkpoint_file(filename: str) -> bool:
     """Returns True for stage checkpoint payloads that already have canonical stage storage."""
     base = os.path.basename(filename)
@@ -385,6 +413,20 @@ class EmbassyBridge:
                 "(`StageTracker.export_npz(...)`) and write compact summary JSONs (`< 250 KB`).\n\n---\n\n"
             )
 
+        empty_json_arts = _detect_empty_json_artifacts(
+            job_dir=os.path.join(self.world_c_root, "jobs", result.job_id),
+            artifacts=result.artifacts_generated,
+        )
+        empty_json_banner = ""
+        if empty_json_arts:
+            empty_bullets = "\n".join(f"> - {a}" for a in empty_json_arts)
+            empty_json_banner = (
+                "> [!WARNING]\n"
+                "> **⚠️ EMPTY JSON ARTIFACT DETECTED:** One or more non-checkpoint `.json` artifacts are empty (`{}` / `[]` / `0` bytes):\n"
+                f"{empty_bullets}\n"
+                "> **Do NOT cite an empty JSON deposit as a validated artifact.** Verify your script populated the output dictionary/list before calling `json.dump(...)`.\n\n---\n\n"
+            )
+
         stage_block = ""
         job_dir = os.path.join(self.world_c_root, "jobs", result.job_id)
         cert_info = None
@@ -425,7 +467,7 @@ class EmbassyBridge:
 
 ---
 
-{nan_banner}{silent_err_banner}{oversized_banner}{stage_block}## 📦 Generated Artifacts
+{nan_banner}{silent_err_banner}{oversized_banner}{empty_json_banner}{stage_block}## 📦 Generated Artifacts
 {art_list}
 
 ---
@@ -519,6 +561,12 @@ class EmbassyBridge:
         ):
             if "large-artifact-warning" not in tags:
                 tags.append("large-artifact-warning")
+        if _detect_empty_json_artifacts(
+            job_dir=os.path.join(self.world_c_root, "jobs", result.job_id),
+            artifacts=result.artifacts_generated,
+        ):
+            if "empty-artifact-warning" not in tags:
+                tags.append("empty-artifact-warning")
 
         entry = {
             "job_id": result.job_id,
