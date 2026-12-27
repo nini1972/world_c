@@ -45,12 +45,20 @@ def _normalize_key(key: Any) -> str:
 def _atomic_write_json(path: str, payload: Dict[str, Any], compact: bool = False) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp_path = f"{path}.tmp.{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        if compact:
-            json.dump(payload, f, separators=(",", ":"))
-        else:
-            json.dump(payload, f, indent=2)
-    os.replace(tmp_path, path)
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            if compact:
+                json.dump(payload, f, separators=(",", ":"))
+            else:
+                json.dump(payload, f, indent=2)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except Exception:
+            pass
+        raise
 
 
 def _atomic_write_npz(path: str, arrays: Dict[str, np.ndarray]) -> None:
@@ -60,9 +68,18 @@ def _atomic_write_npz(path: str, arrays: Dict[str, np.ndarray]) -> None:
     # np.savez_compressed appends .npz if the filename doesn't end with .npz
     tmp_base = f"{path}.tmp.{os.getpid()}"
     tmp_npz = tmp_base + ".npz"
-    np.savez_compressed(tmp_base, **arrays)
-    if os.path.exists(tmp_npz):
-        os.replace(tmp_npz, path)
+    try:
+        np.savez_compressed(tmp_base, **arrays)
+        if os.path.exists(tmp_npz):
+            os.replace(tmp_npz, path)
+    except Exception:
+        for cand in (tmp_base, tmp_npz):
+            try:
+                if os.path.exists(cand):
+                    os.remove(cand)
+            except Exception:
+                pass
+        raise
 
 
 class StageTracker:
@@ -88,6 +105,7 @@ class StageTracker:
         self.stage_name = str(resolved_name)
         self.stage_slug = _sanitize_slug(self.stage_name)
         self.auto_flush = bool(auto_flush)
+        self._owner_pid = os.getpid()
         self.started_at = time.time()
         self.job_id = os.environ.get("WORLD_C_JOB_ID", "local_run")
         self.peer_instance = (
@@ -177,13 +195,31 @@ class StageTracker:
                 "shape": list(val.shape),
                 "dtype": str(val.dtype),
             }
+        if (
+            type(val).__name__ == "DataFrame"
+            and type(val).__module__.startswith("pandas")
+            and hasattr(val, "to_dict")
+        ):
+            split = val.to_dict(orient="split")
+            return {
+                "__pd_dataframe__": True,
+                "columns": self._pack_value(f"{prefix}.cols", list(split.get("columns", []))),
+                "index": self._pack_value(f"{prefix}.idx", list(split.get("index", []))),
+                "data": self._pack_value(f"{prefix}.data", list(split.get("data", []))),
+            }
         if isinstance(val, dict):
             return {str(k): self._pack_value(f"{prefix}.{k}", v) for k, v in val.items()}
         if isinstance(val, (list, tuple)):
             # Convert numeric-heavy nested lists only if elements are ndarrays
-            if any(isinstance(x, (np.ndarray, dict, list, tuple)) for x in val):
+            if any(isinstance(x, (np.ndarray, dict, list, tuple, set, frozenset, complex, np.complexfloating)) or type(x).__name__ == "DataFrame" for x in val):
                 return [self._pack_value(f"{prefix}[{i}]", x) for i, x in enumerate(val)]
-            return list(val)
+            return [self._pack_value(f"{prefix}[{i}]", x) if isinstance(x, os.PathLike) else x for i, x in enumerate(val)]
+        if isinstance(val, (set, frozenset)):
+            return [self._pack_value(f"{prefix}[{i}]", x) for i, x in enumerate(sorted(val, key=repr))]
+        if isinstance(val, os.PathLike):
+            return os.fspath(val)
+        if isinstance(val, (complex, np.complexfloating)):
+            return {"__complex__": [float(val.real), float(val.imag)]}
         if isinstance(val, (np.integer,)):
             return int(val)
         if isinstance(val, (np.floating,)):
@@ -193,12 +229,22 @@ class StageTracker:
         return val
 
     def _unpack_value(self, val: Any) -> Any:
-        """Recursively reconstructs numpy arrays from self._arrays."""
+        """Recursively reconstructs numpy arrays and DataFrames from self._arrays."""
         if isinstance(val, dict):
             if "__npz_ref__" in val and len(val) <= 3:
                 ref = val["__npz_ref__"]
                 if ref in self._arrays:
                     return self._arrays[ref].copy()
+            if val.get("__pd_dataframe__") is True:
+                import pandas as pd
+                return pd.DataFrame(
+                    data=self._unpack_value(val.get("data", [])),
+                    index=self._unpack_value(val.get("index", [])),
+                    columns=self._unpack_value(val.get("columns", [])),
+                )
+            if "__complex__" in val and len(val) == 1:
+                re_v, im_v = val["__complex__"]
+                return complex(re_v, im_v)
             return {k: self._unpack_value(v) for k, v in val.items()}
         if isinstance(val, list):
             return [self._unpack_value(x) for x in val]
@@ -681,6 +727,8 @@ class StageTracker:
     def _register_shutdown_hooks(self) -> None:
         """Registers atexit and SIGTERM hooks for graceful asymptotic shutdown."""
         def _on_exit():
+            if os.getpid() != self._owner_pid:
+                return
             if self._dirty or self._stages or self._checkpoint_state is not None:
                 try:
                     self.flush(reason="graceful_shutdown")
@@ -690,6 +738,8 @@ class StageTracker:
         atexit.register(_on_exit)
 
         def _sigterm_handler(signum, frame):
+            if os.getpid() != self._owner_pid:
+                return
             try:
                 self.flush(reason=f"signal_{signum}_graceful_asymptotic_shutdown")
             except Exception:

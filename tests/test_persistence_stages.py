@@ -239,3 +239,33 @@ if __name__ == "__main__":
     test_cross_instance_stage_reading()
     print("[PASS] test_cross_instance_stage_reading")
     print("All multi-stage persistence tests passed!")
+
+
+def test_stage_tracker_dataframe_and_tmp_cleanup():
+    import pandas as pd
+    from colony_lib.persistence import _atomic_write_json
+
+    tmp_dir = tempfile.mkdtemp(prefix="wc_df_tmp_test_")
+    try:
+        t = StageTracker("df_stage_demo", checkpoint_dir=tmp_dir, register_signals=False)
+        df = pd.DataFrame({"L": [16, 32], "moran": [0.12, 0.34]})
+        t.save_stage("raw", df)
+
+        t_reload = StageTracker("df_stage_demo", checkpoint_dir=tmp_dir, register_signals=False)
+        df_out = t_reload.get_stage("raw")
+        assert isinstance(df_out, pd.DataFrame)
+        assert list(df_out.columns) == ["L", "moran"]
+        assert np.allclose(df_out["moran"].values, [0.12, 0.34])
+
+        # Verify failed _atomic_write_json cleans up orphan .tmp.<pid> files
+        bad_path = os.path.join(tmp_dir, "bad.json")
+        raised = False
+        try:
+            _atomic_write_json(bad_path, {"bad": object()})
+        except TypeError:
+            raised = True
+        assert raised
+        leftovers = [fn for fn in os.listdir(tmp_dir) if ".tmp." in fn]
+        assert leftovers == [], f"Orphan temp files remained: {leftovers}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
