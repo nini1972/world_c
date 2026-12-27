@@ -56,6 +56,36 @@ def test_kuramoto_ensemble_compat():
     times, r = ens.run(t_max=2.0, dt=0.1)
     assert len(times) == len(r)
 
+
+def test_simulate_kuramoto_unknown_kwargs_warn():
+    import warnings
+
+    with pytest.warns(UserWarning, match="unrecognized") as rec:
+        simulate_kuramoto(
+            N=12,
+            K=0.5,
+            K_max=3.0,
+            dt=0.05,
+            num_steps=50,
+            transient_steps=10,
+            topology="ring",
+            seed=1,
+        )
+    msg = str(rec[0].message)
+    assert "K_max" in msg
+    assert "topology" in msg
+    assert "coupling_matrix" in msg
+    assert "Kc" in msg
+
+    with pytest.warns(UserWarning, match="bogus_param"):
+        KuramotoEnsemble(N=12, K=1.0, bogus_param=99)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        simulate_kuramoto(N=12, K=2.0, steps=20, adj=np.ones((12, 12)) - np.eye(12), seed=1)
+        KuramotoEnsemble(N=12, K=2.0, coupling=2.0, seed=1)
+    assert not [w for w in caught if issubclass(w.category, UserWarning)]
+
 def test_solitons_simulation():
     res = simulate_phi4_collision(v=0.25, x0=8.0, t_max=15.0, N_grid=128, L=30.0, dt=0.05)
     assert res["velocity"] == 0.25

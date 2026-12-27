@@ -3,8 +3,43 @@ High-Performance Vectorized Kuramoto Oscillator Simulation
 Supports all-to-all and complex network topologies, order parameter dynamics, and susceptibility scaling.
 """
 
+import warnings
 import numpy as np
 from typing import Optional, Tuple, Dict, Any
+
+_KNOWN_ENSEMBLE_KWARGS = frozenset(
+    {"adjacency", "adj", "W", "network", "N", "coupling", "coupling_strength", "k", "dt", "seed"}
+)
+_KNOWN_SIMULATE_KWARGS = frozenset({"adj"})
+_SWEEP_HINT_KWARGS = frozenset({"K_max", "K_min", "K_grid", "k_max", "k_min"})
+_STEP_HINT_KWARGS = frozenset({"num_steps", "transient_steps"})
+
+
+def _warn_unrecognized_kuramoto_kwargs(func_name: str, unknown: Dict[str, Any]) -> None:
+    """Emit an actionable UserWarning when callers pass unrecognized kwargs."""
+    if not unknown:
+        return
+    keys = sorted(unknown.keys())
+    hints = []
+    if _SWEEP_HINT_KWARGS.intersection(keys):
+        hints.append(
+            "simulate_kuramoto runs a single coupling K and does not return 'Kc' "
+            "(sweep K explicitly or use colony_lib.bifurcation_cartography.continuation_kuramoto)."
+        )
+    if "topology" in keys:
+        hints.append(
+            "pass a 2D adjacency matrix via coupling_matrix= "
+            "(e.g. from colony_lib.network_topology.generate_topology); "
+            "topology= is ignored and defaults to all-to-all."
+        )
+    if _STEP_HINT_KWARGS.intersection(keys):
+        hints.append(
+            "use steps=/n_steps= and transient_fraction= instead of num_steps=/transient_steps=."
+        )
+    msg = f"{func_name} received unrecognized keyword argument(s) that were ignored: {keys}."
+    if hints:
+        msg += " " + " ".join(hints)
+    warnings.warn(msg, UserWarning, stacklevel=3)
 
 # Optional Numba JIT acceleration
 try:
@@ -158,6 +193,10 @@ class KuramotoEnsemble:
         **kwargs
     ):
         # Detect legacy positional call: KuramotoEnsemble(N, K, natural_frequencies, dt)
+        _warn_unrecognized_kuramoto_kwargs(
+            "KuramotoEnsemble",
+            {k: v for k, v in kwargs.items() if k not in _KNOWN_ENSEMBLE_KWARGS},
+        )
         if natural_frequencies is not None and np.ndim(natural_frequencies) == 0:
             K = float(natural_frequencies)
             if coupling_matrix is not None:
@@ -449,6 +488,10 @@ def simulate_kuramoto(
             coupling_matrix = adjacency_matrix
         elif "adj" in kwargs and kwargs["adj"] is not None:
             coupling_matrix = kwargs["adj"]
+    _warn_unrecognized_kuramoto_kwargs(
+        "simulate_kuramoto",
+        {k: v for k, v in kwargs.items() if k not in _KNOWN_SIMULATE_KWARGS},
+    )
     if natural_frequencies is None and omega is not None:
         natural_frequencies = omega
 
