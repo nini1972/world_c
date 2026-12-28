@@ -15,6 +15,61 @@ _SWEEP_HINT_KWARGS = frozenset({"K_max", "K_min", "K_grid", "k_max", "k_min"})
 _STEP_HINT_KWARGS = frozenset({"num_steps", "transient_steps"})
 
 
+def _normalize_initial_phases(
+    theta0: Optional[Any],
+    initial_phases: Optional[Any],
+    n_oscillators: int,
+) -> Optional[np.ndarray]:
+    """Validate and copy an optional 1D initial phase vector of length N."""
+    if theta0 is not None and initial_phases is not None:
+        raise ValueError("Pass only one of 'theta0' or 'initial_phases', not both.")
+    raw = initial_phases if initial_phases is not None else theta0
+    if raw is None:
+        return None
+    arr = np.asarray(raw, dtype=np.float64)
+    if arr.ndim != 1 or arr.shape[0] != n_oscillators:
+        raise ValueError(
+            f"Initial phases must be a 1D array of length N={n_oscillators}, got shape {arr.shape}."
+        )
+    return arr.copy()
+
+
+def _warn_kuramoto_stability(
+    func_name: str,
+    K: float,
+    dt: float,
+    A: Optional[np.ndarray],
+    N: int,
+) -> None:
+    """Warn when the explicit RK4 step-size stability number S exceeds 1.0."""
+    dt_abs = abs(float(dt))
+    k_abs = abs(float(K))
+    if A is not None and N > 0:
+        deg_max = float(np.max(np.sum(np.abs(A), axis=1))) if A.size > 0 else 0.0
+        k_eff = k_abs / float(N)
+        S = k_eff * dt_abs * deg_max
+        if S > 1.0:
+            warnings.warn(
+                f"{func_name}: stability number S = K_eff * dt * deg_max = {S:.3g} > 1.0 "
+                f"(K_eff=K/N={k_eff:.3g}, dt={dt_abs:.3g}, deg_max={deg_max:.3g}). "
+                "Fixed-step RK4 can silently corrupt order parameter r without raising NaN; "
+                "reduce dt so S <= 1.0.",
+                UserWarning,
+                stacklevel=3,
+            )
+    else:
+        S = k_abs * dt_abs
+        if S > 1.0:
+            warnings.warn(
+                f"{func_name}: stability number S = |K| * dt = {S:.3g} > 1.0 "
+                f"(K={k_abs:.3g}, dt={dt_abs:.3g}). "
+                "Fixed-step RK4 can silently corrupt order parameter r without raising NaN; "
+                "reduce dt so S <= 1.0.",
+                UserWarning,
+                stacklevel=3,
+            )
+
+
 def _warn_unrecognized_kuramoto_kwargs(func_name: str, unknown: Dict[str, Any]) -> None:
     """Emit an actionable UserWarning when callers pass unrecognized kwargs."""
     if not unknown:
@@ -190,6 +245,8 @@ class KuramotoEnsemble:
         K: Optional[float] = None,
         dt: Optional[float] = None,
         N: Optional[int] = None,
+        theta0: Optional[Any] = None,
+        initial_phases: Optional[Any] = None,
         **kwargs
     ):
         # Detect legacy positional call: KuramotoEnsemble(N, K, natural_frequencies, dt)
@@ -267,7 +324,11 @@ class KuramotoEnsemble:
             self.A = c_arr if c_arr.ndim == 2 else None
         else:
             self.A = None
-        self.theta = self.rng.uniform(-np.pi, np.pi, size=self.N).astype(np.float64)
+        init_theta = _normalize_initial_phases(theta0, initial_phases, self.N)
+        if init_theta is not None:
+            self.theta = init_theta
+        else:
+            self.theta = self.rng.uniform(-np.pi, np.pi, size=self.N).astype(np.float64)
         self.phases: np.ndarray = np.empty((0, self.N), dtype=np.float64)
         self.r_series: np.ndarray = np.empty(0, dtype=np.float64)
 
@@ -309,6 +370,8 @@ class KuramotoEnsemble:
 
         if len(self.omega) != self.N:
             self.omega = self.rng.normal(0.0, 1.0, size=self.N).astype(np.float64)
+
+        _warn_kuramoto_stability("KuramotoEnsemble.run", k_val, dt_val, self.A, self.N)
 
         n_steps = max(1, int(round(total_t / dt_val)))
         times = np.linspace(0.0, total_t, n_steps, endpoint=False)
@@ -446,6 +509,8 @@ def simulate_kuramoto(
     A: Optional[np.ndarray] = None,
     adjacency_matrix: Optional[np.ndarray] = None,
     omega: Optional[np.ndarray] = None,
+    theta0: Optional[Any] = None,
+    initial_phases: Optional[Any] = None,
     **kwargs
 ) -> Dict[str, Any]:
     """
@@ -518,9 +583,13 @@ def simulate_kuramoto(
         freq_scale=freq_scale,
         seed=seed,
         K=K,
-        dt=dt
+        dt=dt,
+        theta0=theta0,
+        initial_phases=initial_phases,
     )
-    
+
+    _warn_kuramoto_stability("simulate_kuramoto", K, dt, ensemble.A, ensemble.N)
+
     n_steps = total_steps
     n_transient = int(n_steps * transient_fraction)
     
@@ -580,7 +649,9 @@ def vectorized_kuramoto(
     t_max: Optional[float] = None,
     dt: float = 0.05,
     coupling_matrix: Optional[np.ndarray] = None,
-    seed: Optional[int] = 42
+    seed: Optional[int] = 42,
+    theta0: Optional[Any] = None,
+    initial_phases: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     High-performance vectorized Kuramoto simulation matching agent expectations.
@@ -609,9 +680,13 @@ def vectorized_kuramoto(
         n_oscillators=n,
         natural_frequencies=freqs,
         coupling_matrix=coupling_matrix,
-        seed=seed
+        seed=seed,
+        theta0=theta0,
+        initial_phases=initial_phases,
     )
-    
+
+    _warn_kuramoto_stability("vectorized_kuramoto", K, dt, ensemble.A, ensemble.N)
+
     n_steps = max(1, int(total_time / dt))
     n_trans = int(t_transient / dt)
     r_series = np.zeros(n_steps, dtype=np.float64)

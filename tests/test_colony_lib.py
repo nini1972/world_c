@@ -628,6 +628,91 @@ def test_rqa_loi_line_break_and_theiler_window():
     assert m_w2["RR"] <= 1.0 and m_w2["DET"] <= 1.0 and m_w2["LAM"] <= 1.0
 
 
+def test_kuramoto_initial_phases_and_stability_warning():
+    import warnings
+    from colony_lib.dynamics.kuramoto import vectorized_kuramoto
+    from colony_lib.network_topology import generate_topology
+
+    N = 12
+    omega_zero = np.zeros(N)
+    theta_sync = np.zeros(N)
+    theta_spread = np.linspace(0.0, 2.0 * np.pi, N, endpoint=False)
+    A = generate_topology(kind="complete", N=N)
+
+    # Distinct theta0 values must produce distinct trajectories even with identical seed
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res_sync = simulate_kuramoto(
+            omega=omega_zero, K=0.0, t_max=0.2, dt=0.05, coupling_matrix=A, seed=7, theta0=theta_sync
+        )
+        res_spread = simulate_kuramoto(
+            omega=omega_zero, K=0.0, t_max=0.2, dt=0.05, coupling_matrix=A, seed=7, theta0=theta_spread
+        )
+        res_alias = simulate_kuramoto(
+            omega=omega_zero, K=0.0, t_max=0.2, dt=0.05, coupling_matrix=A, seed=7, initial_phases=theta_spread
+        )
+    assert not caught, f"Unexpected warnings for valid theta0/initial_phases: {[str(w.message) for w in caught]}"
+    assert np.isclose(res_sync["r_series"][0], 1.0)
+    assert np.isclose(res_spread["r_series"][0], 0.0, atol=1e-12)
+    assert np.allclose(res_spread["theta"], res_alias["theta"])
+
+    # Caller's theta0 array must not be mutated
+    orig = theta_sync.copy()
+    ens = KuramotoEnsemble(natural_frequencies=omega_zero, coupling_matrix=A, seed=0, theta0=orig)
+    assert np.allclose(ens.theta, theta_sync)
+    ens.step(dt=0.05, K=0.0)
+    assert np.allclose(orig, theta_sync)
+
+    # vectorized_kuramoto also honors theta0 / initial_phases
+    vec_sync = vectorized_kuramoto(
+        omega=omega_zero, K=0.0, t_transient=0.0, t_measure=0.2, dt=0.05,
+        coupling_matrix=A, seed=7, theta0=theta_sync,
+    )
+    vec_spread = vectorized_kuramoto(
+        omega=omega_zero, K=0.0, t_transient=0.0, t_measure=0.2, dt=0.05,
+        coupling_matrix=A, seed=7, initial_phases=theta_spread,
+    )
+    assert np.isclose(vec_sync["r_series"][0], 1.0)
+    assert np.isclose(vec_spread["r_series"][0], 0.0, atol=1e-12)
+
+    # Validation errors on bad shape or supplying both aliases
+    try:
+        simulate_kuramoto(omega=omega_zero, K=0.0, t_max=0.1, dt=0.05, theta0=np.zeros(N - 1))
+        raise AssertionError("Expected ValueError for mismatched theta0 shape")
+    except ValueError:
+        pass
+    try:
+        KuramotoEnsemble(natural_frequencies=omega_zero, theta0=theta_sync, initial_phases=theta_sync)
+        raise AssertionError("Expected ValueError when both theta0 and initial_phases are passed")
+    except ValueError:
+        pass
+
+    # Stability warning S > 1.0 for matrix coupling (K_eff=K/N, deg_max=N-1=11)
+    with warnings.catch_warnings(record=True) as w_high:
+        warnings.simplefilter("always")
+        simulate_kuramoto(omega=omega_zero, K=20.0, t_max=0.1, dt=0.1, coupling_matrix=A, seed=0)
+    assert any("stability number S" in str(w.message) for w in w_high)
+
+    # Safe S <= 1.0 stays silent
+    with warnings.catch_warnings(record=True) as w_safe:
+        warnings.simplefilter("always")
+        simulate_kuramoto(omega=omega_zero, K=10.0, t_max=0.1, dt=0.05, coupling_matrix=A, seed=0)
+    assert not any("stability number S" in str(w.message) for w in w_safe)
+
+    # All-to-all S = |K| * dt > 1.0 warns on vectorized_kuramoto and KuramotoEnsemble.run
+    with warnings.catch_warnings(record=True) as w_vec:
+        warnings.simplefilter("always")
+        vectorized_kuramoto(N=N, K=25.0, t_transient=0.0, t_measure=0.1, dt=0.05, seed=0)
+    assert any("stability number S" in str(w.message) for w in w_vec)
+
+    with warnings.catch_warnings(record=True) as w_ens:
+        warnings.simplefilter("always")
+        ens_warn = KuramotoEnsemble(n_oscillators=N, seed=0)
+        ens_warn.run(t_max=0.1, dt=0.05, K=25.0)
+    assert any("stability number S" in str(w.message) for w in w_ens)
+
+
+
 
 
 
