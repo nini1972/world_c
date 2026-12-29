@@ -60,8 +60,8 @@ class DatasetDataArray(np.ndarray):
             hint = ""
             if any(tok in key.lower() for tok in ("adjacency", "topology", "graph", "laplacian")):
                 hint = (
-                    " (Hint: Dataset.data holds time-series columns only; for canonical adjacency matrices "
-                    "use colony_lib.network_topology.ieee14_topology() or eeg_10_20_topology().)"
+                    " (Hint: Dataset.data holds time-series/catalog columns only; for canonical adjacency matrices "
+                    "use colony_lib.network_topology.ieee14_topology(), eeg_10_20_topology(), or roman_cosmic_web_topology().)"
                 )
             raise KeyError(f"Column '{key}' not found. Available columns: {getattr(self, 'columns', [])}{hint}")
 
@@ -280,6 +280,15 @@ class Dataset:
             return np.asarray(self.primary_signal, dtype=dtype)[:, None]
         return np.column_stack([np.asarray(self[ch], dtype=dtype) for ch in cols])
 
+    @property
+    def point_cloud(self) -> np.ndarray:
+        """Returns spatial coordinates `(N, 3)` (`x_mpc,y_mpc,z_mpc`) or `(N, 2)` (`x_arcsec,y_arcsec`) if present, else `signal_matrix()`."""
+        if all(c in self.columns for c in ("x_mpc", "y_mpc", "z_mpc")):
+            return self.signal_matrix(channels=["x_mpc", "y_mpc", "z_mpc"])
+        if all(c in self.columns for c in ("x_arcsec", "y_arcsec")):
+            return self.signal_matrix(channels=["x_arcsec", "y_arcsec"])
+        return self.signal_matrix()
+
     def _has_canonical_topology(self) -> bool:
         return isinstance(self.metadata, dict) and bool(self.metadata.get("canonical_topology"))
 
@@ -475,6 +484,8 @@ def load_dataset(name: str, as_dataframe: bool = False, despike: bool = False) -
         "lynx_hare": load_lynx_hare,
         "power_grid_ieee": load_power_grid_ieee,
         "belousov_zhabotinsky": load_belousov_zhabotinsky,
+        "roman_cosmic_web": load_roman_cosmic_web,
+        "roman_time_domain": load_roman_time_domain,
     }
     if name_clean in loaders:
         return loaders[name_clean](as_dataframe=as_dataframe)
@@ -765,6 +776,111 @@ def load_belousov_zhabotinsky(as_dataframe: bool = False) -> Union[Dataset, Any]
     norm = _zscore(primary)
     return Dataset(
         name="belousov_zhabotinsky",
+        metadata=meta,
+        columns=columns,
+        time=time,
+        data=data,
+        primary_signal=primary,
+        normalized=norm,
+    )
+
+
+def load_roman_cosmic_web(
+    as_dataframe: bool = False,
+    source: str = "hlwas_1086",
+) -> Union[Dataset, Any]:
+    """
+    Loads the Nancy Grace Roman cosmic-web galaxy benchmark.
+
+    Parameters
+    ----------
+    as_dataframe : bool, default False
+        If True and pandas is available, returns a pandas.DataFrame.
+    source : {'hlwas_1086', 'openuniverse_lcdm_3d'}, default 'hlwas_1086'
+        - ``'hlwas_1086'``: Real in-orbit Roman WFI Program 1086 (CAR-920, F106)
+          hygiene-masked extended galaxy catalog (N=600, 2D tangent-plane arcsec).
+        - ``'openuniverse_lcdm_3d'``: Official NASA/IPAC OpenUniverse2024
+          Roman-Rubin LCDM truth catalog slice (N=1,200, redshifts + 3D comoving Mpc).
+    """
+    meta = dict(get_dataset_info("roman_cosmic_web"))
+    src_norm = str(source or "hlwas_1086").strip().lower()
+    use_ou = src_norm in ("openuniverse_lcdm_3d", "openuniverse", "openuniverse_lcdm", "lcdm_3d")
+
+    if use_ou:
+        fname = meta.get("openuniverse_filename", "roman_openuniverse_truth.csv")
+        meta["active_source"] = "openuniverse_lcdm_3d"
+        meta["signal_columns"] = [
+            "x_arcsec", "y_arcsec", "x_mpc", "y_mpc", "z_mpc",
+            "redshift", "log10_stellar_mass", "ellipticity", "convergence", "local_density_mpc3",
+        ]
+        meta["primary_signal"] = "local_density_mpc3"
+        primary_col = "local_density_mpc3"
+        time_col = "redshift"
+    else:
+        fname = meta["filename"]
+        meta["active_source"] = "hlwas_1086"
+        primary_col = "local_density_arcmin2"
+        time_col = "galaxy_rank"
+
+    filepath = os.path.join(DATASETS_DIR, fname)
+    raw = _load_csv_raw(filepath)
+
+    if hasattr(raw, "to_numpy"):
+        df = raw
+        if as_dataframe:
+            return df
+        columns = list(df.columns)
+        time = df[time_col].to_numpy(dtype=float)
+        primary = df[primary_col].to_numpy(dtype=float)
+        data = df.to_numpy(dtype=float)
+    else:
+        headers, rows = raw
+        columns = headers
+        arr = np.array(rows, dtype=float)
+        time = arr[:, columns.index(time_col)]
+        primary = arr[:, columns.index(primary_col)]
+        data = arr
+
+    norm = _zscore(primary)
+    return Dataset(
+        name="roman_cosmic_web",
+        metadata=meta,
+        columns=columns,
+        time=time,
+        data=data,
+        primary_signal=primary,
+        normalized=norm,
+    )
+
+
+def load_roman_time_domain(as_dataframe: bool = False) -> Union[Dataset, Any]:
+    """
+    Loads real multi-epoch Nancy Grace Roman WFI F146 crowded-field differential
+    light curves from commissioning Program 1055 (CAR-912).
+    """
+    meta = dict(get_dataset_info("roman_time_domain"))
+    filepath = os.path.join(DATASETS_DIR, meta["filename"])
+    raw = _load_csv_raw(filepath)
+
+    if hasattr(raw, "to_numpy"):
+        df = raw
+        if as_dataframe:
+            return df
+        columns = list(df.columns)
+        time = df["time_s"].to_numpy(dtype=float)
+        primary = df["star_01"].to_numpy(dtype=float)
+        data = df.to_numpy(dtype=float)
+    else:
+        headers, rows = raw
+        columns = headers
+        arr = np.array(rows, dtype=float)
+        time = arr[:, columns.index("time_s")]
+        primary = arr[:, columns.index("star_01")]
+        data = arr
+
+    norm = _zscore(primary)
+    return Dataset(
+        name="roman_time_domain",
         metadata=meta,
         columns=columns,
         time=time,

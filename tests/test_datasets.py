@@ -13,6 +13,12 @@ from colony_lib.datasets import (
     load_lynx_hare,
     load_power_grid_ieee,
     load_belousov_zhabotinsky,
+    load_roman_cosmic_web,
+    load_roman_time_domain,
+    points_in_roman_footprint,
+    sample_roman_footprint_null,
+    evaluate_roman_topology_against_nulls,
+    generate_roman_time_domain_surrogates,
 )
 from colony_lib.recurrence.takens import takens_embedding, estimate_delay_autocorr
 from colony_lib.recurrence.rqa import recurrence_matrix, compute_rqa_metrics
@@ -28,6 +34,8 @@ def test_catalog_and_registry():
         "lynx_hare",
         "power_grid_ieee",
         "belousov_zhabotinsky",
+        "roman_cosmic_web",
+        "roman_time_domain",
     ]
     for exp in expected:
         assert exp in names
@@ -334,7 +342,7 @@ def test_power_grid_ieee_data_missing_adjacency_hint():
 
 
 def test_dataset_keys_contains_and_topology_consistency():
-    for name in ("power_grid_ieee", "neural_eeg"):
+    for name in ("power_grid_ieee", "neural_eeg", "roman_cosmic_web"):
         ds = load_dataset(name)
         assert "adjacency_matrix" in ds.keys()
         assert "adjacency_matrix" in ds
@@ -357,5 +365,150 @@ def test_dataset_keys_contains_and_topology_consistency():
         for k in ds.keys():
             assert k in ds, f"{name}: key {k!r} missing from __contains__"
             _ = ds[k]
+
+
+def test_load_roman_cosmic_web_and_openuniverse_3d():
+    from colony_lib.morphospace import betti0_persistence
+    from colony_lib.network_topology import spectral_gap
+
+    cw = load_roman_cosmic_web()
+    assert cw.name == "roman_cosmic_web"
+    assert len(cw) == 600
+    assert cw.point_cloud.shape == (600, 2)
+    assert np.all(np.isfinite(cw.data))
+    A = cw.adjacency_matrix
+    assert A.shape == (600, 600)
+    assert spectral_gap(A, normalized=True) > 0.0
+    b0 = betti0_persistence(cw.point_cloud, n_steps=20)
+    assert len(b0["betti_0"]) == 20
+    assert b0["betti_0"][0] == 600
+
+    ou = load_roman_cosmic_web(source="openuniverse_lcdm_3d")
+    assert len(ou) == 1200
+    assert ou.point_cloud.shape == (1200, 3)
+    assert np.all(np.isfinite(ou.data))
+    assert np.all((ou["redshift"] >= 0.2) & (ou["redshift"] <= 2.5))
+
+
+def test_roman_footprint_and_openuniverse_null_generators():
+    pts_masked = sample_roman_footprint_null(n_points=300, kind="masked_poisson", seed=7, dim=2)
+    assert pts_masked.shape == (300, 2)
+    assert np.all(points_in_roman_footprint(pts_masked))
+
+    pts_naive = sample_roman_footprint_null(n_points=300, kind="naive_unmasked_bbox", seed=7, dim=2)
+    assert pts_naive.shape == (300, 2)
+    assert not np.all(points_in_roman_footprint(pts_naive))
+
+    pts_ou2 = sample_roman_footprint_null(n_points=300, kind="openuniverse_lcdm", seed=7, dim=2)
+    assert pts_ou2.shape == (300, 2)
+    assert np.all(points_in_roman_footprint(pts_ou2))
+
+    pts_ou3 = sample_roman_footprint_null(n_points=250, kind="openuniverse_lcdm", seed=7, dim=3)
+    assert pts_ou3.shape == (250, 3)
+
+    cw = load_roman_cosmic_web()
+    res = evaluate_roman_topology_against_nulls(
+        cw.point_cloud[:300],
+        null_kind="masked_poisson",
+        n_nulls=8,
+        k_nn=8,
+        n_eps=20,
+        seed=11,
+    )
+    assert np.isfinite(res["betti0_auc_z"])
+    assert np.isfinite(res["lambda1_z"])
+    assert res["betti0_real"].shape == (20,)
+
+
+def test_load_roman_time_domain_rqa_and_iaaft_surrogates():
+    td = load_roman_time_domain()
+    assert td.name == "roman_time_domain"
+    assert len(td) >= 300
+    assert len(td.signal_columns) == 8
+    assert np.all(np.isfinite(td.data))
+    assert np.all(np.diff(td.time) > 0.0)
+
+    emb = takens_embedding(td.normalized, m=3, tau=2)
+    R = recurrence_matrix(emb, target_rr=0.10)
+    rqa = compute_rqa_metrics(R)
+    assert 0.05 <= rqa["RR"] <= 0.15
+    assert 0.0 <= rqa["DET"] <= 1.0
+
+    surr = generate_roman_time_domain_surrogates(td.normalized, kind="iaaft", n_surrogates=5, seed=99)
+    assert surr.shape == (5, len(td.normalized))
+    assert np.allclose(np.sort(surr[0]), np.sort(td.normalized), atol=1e-6)
+
+    surr_pr = generate_roman_time_domain_surrogates(td.normalized, kind="phase_randomized", n_surrogates=3, seed=99)
+    assert surr_pr.shape == (3, len(td.normalized))
+    surr_sh = generate_roman_time_domain_surrogates(td.normalized, kind="shuffle", n_surrogates=3, seed=99)
+    assert surr_sh.shape == (3, len(td.normalized))
+    assert np.allclose(np.sort(surr_sh[0]), np.sort(td.normalized))
+
+
+def test_roman_arcsec_scale_guard_and_dataset_unwrap():
+    cw = load_roman_cosmic_web()
+    deg_pts = cw.data[["ra_deg", "dec_deg"]].values
+    with pytest.raises(ValueError, match="arcseconds"):
+        evaluate_roman_topology_against_nulls(deg_pts, null_kind="masked_poisson", n_nulls=3)
+    with pytest.raises(ValueError, match="arcseconds"):
+        points_in_roman_footprint(deg_pts)
+
+    # Passing Dataset directly should unwrap `.point_cloud` cleanly
+    res = evaluate_roman_topology_against_nulls(cw, null_kind="masked_poisson", n_nulls=4, n_eps=15, seed=5)
+    assert res["N_points"] == 600
+    assert np.isfinite(res["betti0_auc_z"])
+
+
+def test_alpha_complex_2d_circle_and_3d_sphere():
+    from colony_lib.morphospace import alpha_complex_filtration, compare_homology_profiles
+
+    # 2D circle of 32 points with radius R = 10 -> peak b1 == 1, b1 == 0 above R
+    theta = np.linspace(0.0, 2.0 * np.pi, 32, endpoint=False)
+    circle = np.column_stack([10.0 * np.cos(theta), 10.0 * np.sin(theta)])
+    r_2d = np.array([0.0, 2.0, 5.0, 12.0])
+    res2 = alpha_complex_filtration(circle, radii=r_2d, normalize_scale=False)
+    assert res2["dim"] == 2
+    assert res2["peak_b1"] == 1
+    assert res2["betti_1"][2] == 1
+    assert res2["betti_1"][3] == 0
+    assert np.all(res2["betti_2"] == 0)
+    assert np.array_equal(res2["euler_char"], res2["betti_0"] - res2["betti_1"])
+
+    # 3D Fibonacci spherical shell of 120 points with radius R = 10 -> peak b2 == 1, chi == 2
+    idx = np.arange(120, dtype=np.float64) + 0.5
+    phi = np.arccos(1.0 - 2.0 * idx / 120.0)
+    az = np.pi * (1.0 + 5.0 ** 0.5) * idx
+    sphere = 10.0 * np.column_stack([np.sin(phi) * np.cos(az), np.sin(phi) * np.sin(az), np.cos(phi)])
+    r_3d = np.array([0.0, 3.0, 6.0, 12.0])
+    res3 = alpha_complex_filtration(sphere, radii=r_3d, normalize_scale=False)
+    assert res3["dim"] == 3
+    assert res3["peak_b2"] == 1
+    assert res3["betti_2"][2] == 1
+    assert res3["euler_char"][2] == 2
+    assert res3["betti_2"][3] == 0
+    assert res3["euler_char"][3] == 1
+    assert np.array_equal(res3["euler_char"], res3["betti_0"] - res3["betti_1"] + res3["betti_2"])
+
+    cmp_res = compare_homology_profiles(circle, circle * 3.0, n_steps=20)
+    assert cmp_res["comparisons"]["betti_1"]["l1_curve_distance"] < 1e-10
+
+
+def test_alpha_complex_on_roman_2d_and_3d():
+    from colony_lib.morphospace import alpha_complex_filtration
+
+    cw2 = load_roman_cosmic_web()
+    res2 = alpha_complex_filtration(cw2.point_cloud, n_steps=25, normalize_scale=True)
+    assert res2["dim"] == 2
+    assert res2["peak_b1"] >= 1
+    assert np.all(res2["betti_2"] == 0)
+    assert np.isfinite(res2["auc_b1_norm"])
+
+    cw3 = load_roman_cosmic_web(source="openuniverse_lcdm_3d")
+    res3 = alpha_complex_filtration(cw3.point_cloud[:400], n_steps=20, normalize_scale=True)
+    assert res3["dim"] == 3
+    assert res3["peak_b1"] >= 1
+    assert res3["peak_b2"] >= 0
+    assert np.array_equal(res3["euler_char"], res3["betti_0"] - res3["betti_1"] + res3["betti_2"])
+
 
 

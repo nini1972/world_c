@@ -55,6 +55,10 @@
 18. **`Dataset.data` time-series-only schema & large JSON artifact hygiene:**
    - `power_grid_ieee` and `neural_eeg` `.data` hold **time-series columns only** (no `'adjacency_matrix'` column). Use `colony_lib.network_topology.ieee14_topology()` / `eeg_10_20_topology()` (or `generate_topology('ieee14')`) for canonical adjacency matrices.
    - Keep dense raw sweeps and per-seed trajectories in binary `.npz` (`StageTracker.export_npz(...)`) and write compact summary JSONs (`< 250 KB`) so repositories stay lean; oversized non-checkpoint text artifacts (`> 250 KB`) trigger a warning banner in `REPORT.md` and are excluded from `stages/` mirroring.
+19. **Nancy Grace Roman sky-catalog footprint, arcsec-scale guard & bright-star halo red-team rule (`roman_cosmic_web`):**
+   - Never test `roman_cosmic_web` `Betti-0` or graph-Laplacian `lambda_1` against a naive axis-aligned bounding box (`kind='naive_unmasked_bbox'` produces spurious clustering z-scores from rotated detector corners & diffraction halos).
+   - Always pass `cw.point_cloud` (tangent-plane arcsec `x_arcsec, y_arcsec`) — NOT `(ra_deg, dec_deg)` or `[0, 1]`-normalized coords (`evaluate_roman_topology_against_nulls` and `points_in_roman_footprint` now raise `ValueError` if 2D span `< 10.0`!).
+   - Always use `evaluate_roman_topology_against_nulls(null_kind='masked_poisson')` or `'openuniverse_lcdm'`, and use `generate_roman_time_domain_surrogates(kind='iaaft')` for matched-RR RQA on `roman_time_domain`.
 
 ---
 
@@ -75,13 +79,13 @@
   - *Summary:* Loads a previously saved `.npz`, `.npy`, or `.json` artifact by filename,
   - *Returns / Behavior:* dict of arrays (`.npz`), `ndarray` (`.npy`), parsed JSON (`.json`), or `str`
 
-## `colony_lib.datasets` — Canonical Offline Empirical Datasets (7 Benchmarks)
+## `colony_lib.datasets` — Canonical Offline Empirical Datasets (9 Benchmarks — Incl. Nancy Grace Roman)
 
 - **`DATASETS_DIR`**: constant / catalog object (`str`)
 - **`DATASET_CATALOG`**: constant / catalog object (`dict`)
 - **`def list_datasets() -> List[str]`**
   - *Summary:* Returns the list of all available empirical dataset identifiers.
-  - *Returns / Behavior:* list[str] — `['solar_sunspots', 'climate_enso', 'climate_temperatures', 'neural_eeg', 'lynx_hare', 'power_grid_ieee', 'belousov_zhabotinsky']`
+  - *Returns / Behavior:* list[str] — `['solar_sunspots', 'climate_enso', 'climate_temperatures', 'neural_eeg', 'lynx_hare', 'power_grid_ieee', 'belousov_zhabotinsky', 'roman_cosmic_web', 'roman_time_domain']`
 - **`def get_dataset_info(name: str) -> Dict[str, Any]`**
   - *Summary:* Retrieves metadata descriptor for a given dataset.
   - *Returns / Behavior:* dict of dataset metadata
@@ -93,7 +97,7 @@
   - *Methods:* `canonical_topology(self, return_graph: bool = False, return_metadata: bool = False, **kwargs)`, `channel_data(self, channels: List[str] | None = None, dtype=<class 'float'>) -> Dict[str, ndarray]`, `flatten(self) -> ndarray`, `get(self, key: str, default: Any = None) -> Any`, `items(self)`, `keys(self) -> List[str]`, `ravel(self) -> ndarray`, `signal_matrix(self, channels: List[str] | None = None, dtype=<class 'float'>) -> ndarray`, `to_dataframe(self)`, `values(self) -> List[Any]`
 - **`def load_dataset(name: str, as_dataframe: bool = False, despike: bool = False) -> Dataset | Any`**
   - *Summary:* Generic loader for empirical datasets by name.
-  - *Returns / Behavior:* `Dataset` container (supports `despike=True` for `'neural_eeg'`; `.primary_signal` 1D, `.normalized` 1D z-score, `.time` 1D, `.fs`/`.sampling_rate` float, `.signal_columns` list[str], `.signal_matrix()` 2D `(N, C)`, `.channel_data()` dict `{ch: 1D ndarray}`, `.data` raw 2D; `np.asarray(ds)` -> 1D `primary_signal`)
+  - *Returns / Behavior:* `Dataset` container (supports `despike=True` for `'neural_eeg'`; `.primary_signal` 1D, `.normalized` 1D z-score, `.time` 1D, `.fs`/`.sampling_rate` float, `.signal_columns` list[str], `.signal_matrix()` 2D `(N, C)`, `.point_cloud` 2D `(N, 2|3)`, `.channel_data()` dict `{ch: 1D ndarray}`, `.data` raw 2D; `np.asarray(ds)` -> 1D `primary_signal`)
 - **`def load_solar_sunspots(as_dataframe: bool = False) -> Dataset | Any`**
   - *Summary:* Loads monthly solar sunspot numbers (1749-2026, Royal Observatory of Belgium).
 - **`def load_climate_enso(as_dataframe: bool = False) -> Dataset | Any`**
@@ -109,6 +113,27 @@
   - *Summary:* Loads IEEE 14-Bus continental power grid frequency and Kuramoto synchronization trace.
 - **`def load_belousov_zhabotinsky(as_dataframe: bool = False) -> Dataset | Any`**
   - *Summary:* Loads Belousov-Zhabotinsky chemical relaxation oscillation concentrations and redox potential.
+- **`def load_roman_cosmic_web(as_dataframe: bool = False, source: str = 'hlwas_1086') -> Dataset | Any`**
+  - *Summary:* Loads the Nancy Grace Roman cosmic-web galaxy benchmark.
+  - *Returns / Behavior:* `Dataset` container (`N=600` real HLWAS 1086 hygiene-masked extended galaxies; pass `source='openuniverse_lcdm_3d'` for `N=1,200` 3D comoving OpenUniverse2024 LCDM galaxies). Use `.point_cloud` for `betti0_persistence` and `.adjacency_matrix` for `laplacian_spectrum`
+- **`def load_roman_time_domain(as_dataframe: bool = False) -> Dataset | Any`**
+  - *Summary:* Loads real multi-epoch Nancy Grace Roman WFI F146 crowded-field differential
+  - *Returns / Behavior:* `Dataset` container (multi-epoch Roman WFI Program 1055 `F146` differential light curves: `star_01..star_04` variable candidates, `star_05..star_08` quiet references, `ensemble_common_mode`)
+- **`def load_roman_provenance() -> 'Dict[str, Any]'`**
+  - *Summary:* Loads `roman_benchmarks_provenance.json` metadata if present.
+  - *Returns / Behavior:* dict from `roman_benchmarks_provenance.json` (`hlwas_1086` `s_region` + halo masks, `openuniverse_10307`, `time_domain_1055`)
+- **`def points_in_roman_footprint(points_xy: 'np.ndarray', poly_xy: 'Optional[np.ndarray]' = None, halo_xy: 'Optional[np.ndarray]' = None, halo_radius_arcsec: 'Optional[float]' = None, border_margin_arcsec: 'Optional[float]' = None) -> 'np.ndarray'`**
+  - *Summary:* Boolean mask of 2D tangent-plane arcsec points inside the rotated Roman HLWAS 1086
+  - *Returns / Behavior:* 1D boolean `ndarray (N,)` — True inside rotated HLWAS 1086 `s_region` polygon (3" inset) and outside bright-star halos (15" radius)
+- **`def sample_roman_footprint_null(n_points: 'int' = 600, kind: 'str' = 'masked_poisson', seed: 'int' = 42, dim: 'int' = 2) -> 'np.ndarray'`**
+  - *Summary:* Samples matched-density null point clouds for Nancy Grace Roman topology tests.
+  - *Returns / Behavior:* 2D `ndarray (n_points, dim)` — `kind='masked_poisson'` (default), `'naive_unmasked_bbox'` (artifact control), or `'openuniverse_lcdm'` (2D masked or 3D comoving)
+- **`def evaluate_roman_topology_against_nulls(points: 'Optional[np.ndarray]' = None, null_kind: 'str' = 'masked_poisson', n_nulls: 'int' = 20, k_nn: 'int' = 8, n_eps: 'int' = 35, seed: 'int' = 42) -> 'Dict[str, Any]'`**
+  - *Summary:* Evaluates Betti-0 persistence AUC and symmetric k-NN normalized Laplacian lambda_1
+  - *Returns / Behavior:* dict `{'N_points', 'dim', 'null_kind', 'n_nulls', 'k_nn', 'epsilons', 'betti0_real', 'betti0_null_mean', 'betti0_null_std', 'betti0_auc_real', 'betti0_auc_null_mean', 'betti0_auc_null_std', 'betti0_auc_z', 'lambda1_real', 'lambda1_null_mean', 'lambda1_null_std', 'lambda1_z'}`
+- **`def generate_roman_time_domain_surrogates(series: 'Optional[np.ndarray]' = None, kind: 'str' = 'iaaft', n_surrogates: 'int' = 19, max_iter: 'int' = 50, seed: 'int' = 42) -> 'np.ndarray'`**
+  - *Summary:* Generates surrogate light curves for red-team RQA testing on `roman_time_domain`.
+  - *Returns / Behavior:* 2D `float64` `ndarray (n_surrogates, len(series))` — `kind='iaaft'` (default), `'phase_randomized'`, or `'shuffle'`
 
 ## `colony_lib.dynamics` — Dynamical Systems, Reaction-Diffusion, Kuramoto, Lenia & Solitons
 
@@ -210,6 +235,9 @@
 - **`def eeg_10_20_topology(channels: List[str] | None = None, threshold_deg: float = 50.0, weighted: bool = False, sigma_deg: float = 30.0, return_graph: bool = False, return_metadata: bool = False) -> ndarray | nx.Graph | Tuple[ndarray | nx.Graph, Dict[str, Any]]`**
   - *Summary:* Constructs the physical 10-20 scalp EEG sensor-adjacency graph using great-circle
   - *Returns / Behavior:* Physical 10-20 scalp EEG geodesic adjacency matrix (50 deg threshold -> 22 edges on 14 channels; 3-edge path on `['AF3','F3','F4','AF4']`)
+- **`def roman_cosmic_web_topology(k: int = 8, max_nodes: int | None = None, weighted: bool = False, sigma_arcsec: float = 25.0, source: str = 'hlwas_1086', dim_3d: bool = False, return_graph: bool = False, return_metadata: bool = False) -> ndarray | nx.Graph | Tuple[ndarray | nx.Graph, Dict[str, Any]]`**
+  - *Summary:* Constructs the symmetric k-NN adjacency graph for the Nancy Grace Roman
+  - *Returns / Behavior:* Symmetric `k`-NN adjacency matrix `(N, N)` on `roman_cosmic_web` (`source='hlwas_1086'` 2D or `'openuniverse_lcdm_3d'` 3D)
 - **`def laplacian_spectrum(adjacency_matrix: ndarray | nx.Graph, normalized: bool = False) -> Tuple[ndarray, ndarray]`**
   - *Summary:* Computes the sorted eigenvalue spectrum and eigenvectors of the graph Laplacian.
   - *Returns / Behavior:* **2-tuple `(evals, evecs)`** — `evals` is 1D ascending `ndarray (N,)` (`evals[0] == 0`, `evals[1] == lambda_1`), `evecs` is 2D `ndarray (N, N)`. Unnormalized $L = D - A$ by default (`normalized=True` -> $I - D^{-1/2} A D^{-1/2}$)
@@ -230,7 +258,7 @@
   - *Returns / Behavior:* `float` (returns `0.0` instead of `NaN` on regular/edgeless graphs)
 - **`def generate_topology(topology: str | None = None, N: int = 100, seed: int = 42, return_graph: bool = False, **kwargs: Any) -> ndarray | nx.Graph`**
   - *Summary:* Generates canonical complex network topologies for bifurcation and epidemic experiments.
-  - *Returns / Behavior:* 2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`; accepts `kind=`/`topology_type=`/`name=`/`graph_type=` aliases for `topology`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic)
+  - *Returns / Behavior:* 2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`; accepts `kind=`/`topology_type=`/`name=`/`graph_type=` aliases for `topology`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic), `'roman-hlwas'` (symmetric k-NN galaxy graph)
 - **`def spectral_fingerprint(adjacency_matrix: ndarray | nx.Graph) -> Dict[str, float]`**
   - *Summary:* Computes a comprehensive spectral and topological summary dictionary for a network:
   - *Returns / Behavior:* dict `{'N', 'lambda_1', 'lambda_2', 'lambda_max', 'condition_number', 'mean_degree', 'degree_std', 'clustering', 'assortativity'}`
@@ -276,12 +304,21 @@
 - **`def latin_hypercube_sample(bounds: Dict[str, Tuple[float, float]], n_samples: int, seed: int = 42) -> Dict[str, ndarray]`**
   - *Summary:* Generates Latin Hypercube samples across bounded hypercube dimensions.
   - *Returns / Behavior:* dict `{param_name: 1D float64 ndarray of length n_samples}`
-- **`def compute_betti_0_curve(points: ndarray, epsilons: ndarray | None = None, n_steps: int = 50, metric: str = 'euclidean', **kwargs) -> Dict[str, Any]`**
+- **`def compute_betti_0_curve(points: 'np.ndarray', epsilons: 'Optional[np.ndarray]' = None, n_steps: 'int' = 50, metric: 'str' = 'euclidean', **kwargs) -> 'Dict[str, Any]'`**
   - *Summary:* Computes Betti-0 (number of connected components) across a filtration of distances.
   - *Returns / Behavior:* Exact same function/return dict as `betti0_persistence`
-- **`def betti0_persistence(points: ndarray, epsilons: ndarray | None = None, n_steps: int = 50, metric: str = 'euclidean', **kwargs) -> Dict[str, Any]`**
+- **`def betti0_persistence(points: 'np.ndarray', epsilons: 'Optional[np.ndarray]' = None, n_steps: 'int' = 50, metric: 'str' = 'euclidean', **kwargs) -> 'Dict[str, Any]'`**
   - *Summary:* Computes Betti-0 (number of connected components) across a filtration of distances.
   - *Returns / Behavior:* **dict `{'N_points': int, 'epsilons': 1D ndarray, 'betti_0': 1D int32 ndarray}`** — expects 2D point cloud `points` of shape `(N_pts, dim)` (e.g. `np.argwhere(field > thresh)` on 2D grids)
+- **`def alpha_complex_filtration(points: 'np.ndarray', radii: 'Optional[np.ndarray]' = None, n_steps: 'int' = 50, normalize_scale: 'bool' = False) -> 'Dict[str, Any]'`**
+  - *Summary:* Computes exact 2D or 3D Delaunay Alpha-Complex Betti curves (b0, b1, b2)
+  - *Returns / Behavior:* dict `{'N_points', 'dim', 'radii', 'normalize_scale', 'median_nn_scale', 'betti_0', 'betti_1', 'betti_2', 'euler_char', 'auc_b0_norm', 'auc_b1_norm', 'auc_b2_norm', 'peak_b1', 'peak_b2'}` — exact 2D/3D Delaunay Alpha-Complex homology (pass `normalize_scale=True` for cross-domain comparison)
+- **`def betti_curves(points: 'np.ndarray', radii: 'Optional[np.ndarray]' = None, n_steps: 'int' = 50, normalize_scale: 'bool' = False) -> 'Dict[str, Any]'`**
+  - *Summary:* Computes exact 2D or 3D Delaunay Alpha-Complex Betti curves (b0, b1, b2)
+  - *Returns / Behavior:* Alias for `alpha_complex_filtration` -> dict with exact `(b0, b1, b2, chi)` curves
+- **`def compare_homology_profiles(points_a: 'np.ndarray', points_b: 'np.ndarray', radii: 'Optional[np.ndarray]' = None, n_steps: 'int' = 50) -> 'Dict[str, Any]'`**
+  - *Summary:* Compares scale-normalized Alpha-Complex Betti & Euler profiles between two point clouds
+  - *Returns / Behavior:* dict `{'radii', 'dim_a', 'dim_b', 'profile_a', 'profile_b', 'comparisons'}` with 2-sample KS & L1 distances on scale-normalized Betti & Euler curves
 
 ## `colony_lib.invariants` — Scaling Collapse Optimization & Cryptographic Invariant Registry
 
@@ -299,10 +336,10 @@
   - *Summary:* Manages the persistent store of verified colony invariants.
   - *Returns / Behavior:* Persistent invariant store (`.register(record)`, `.get(law_id)`, `.verify_reproducibility(...)`)
   - *Methods:* `get(self, law_id: str) -> InvariantRecord | None`, `load(self)`, `register(self, record: InvariantRecord) -> str`, `save(self)`, `verify_reproducibility(self, law_id: str, new_values: Dict[str, float], tolerance: float = 0.05) -> bool`
-- **`def compute_betti_0_curve(points: ndarray, epsilons: ndarray | None = None, n_steps: int = 50, metric: str = 'euclidean', **kwargs) -> Dict[str, Any]`**
+- **`def compute_betti_0_curve(points: 'np.ndarray', epsilons: 'Optional[np.ndarray]' = None, n_steps: 'int' = 50, metric: 'str' = 'euclidean', **kwargs) -> 'Dict[str, Any]'`**
   - *Summary:* Computes Betti-0 (number of connected components) across a filtration of distances.
   - *Returns / Behavior:* Exact same function/return dict as `betti0_persistence`
-- **`def betti0_persistence(points: ndarray, epsilons: ndarray | None = None, n_steps: int = 50, metric: str = 'euclidean', **kwargs) -> Dict[str, Any]`**
+- **`def betti0_persistence(points: 'np.ndarray', epsilons: 'Optional[np.ndarray]' = None, n_steps: 'int' = 50, metric: 'str' = 'euclidean', **kwargs) -> 'Dict[str, Any]'`**
   - *Summary:* Computes Betti-0 (number of connected components) across a filtration of distances.
   - *Returns / Behavior:* **dict `{'N_points': int, 'epsilons': 1D ndarray, 'betti_0': 1D int32 ndarray}`** — expects 2D point cloud `points` of shape `(N_pts, dim)` (e.g. `np.argwhere(field > thresh)` on 2D grids)
 
@@ -412,4 +449,19 @@ x = simulate_lorenz63(N=5000, fs=100, seed=42, component='x')  # 1D shape (5000,
 sos = butter(4, [4.0, 8.0], btype='band', fs=100, output='sos')
 band_x = sosfiltfilt(sos, x)
 emb_x = takens_embedding((band_x - band_x.mean()) / band_x.std(), m=3, tau=2)
+
+# 5. Roman Cosmic-Web Topology & Time-Domain Matched-RR RQA (Red-Team Nulls)
+from colony_lib.datasets import load_roman_cosmic_web, evaluate_roman_topology_against_nulls
+from colony_lib.datasets import load_roman_time_domain, generate_roman_time_domain_surrogates
+cw = load_roman_cosmic_web()  # real HLWAS 1086; or source='openuniverse_lcdm_3d'
+res_cw = evaluate_roman_topology_against_nulls(cw.point_cloud, null_kind='masked_poisson', n_nulls=20)
+print(res_cw['betti0_auc_z'], res_cw['lambda1_z'])
+td = load_roman_time_domain()  # Program 1055 F146 light curves
+surr = generate_roman_time_domain_surrogates(td.normalized, kind='iaaft', n_surrogates=19)
+
+# 6. Exact 2D/3D Alpha-Complex Homology (Betti-0, Betti-1, Betti-2, Euler chi)
+from colony_lib.morphospace import alpha_complex_filtration, compare_homology_profiles
+cw3 = load_roman_cosmic_web(source='openuniverse_lcdm_3d')
+hc = alpha_complex_filtration(cw3.point_cloud, n_steps=45, normalize_scale=True)
+print(hc['peak_b1'], hc['peak_b2'], hc['auc_b1_norm'], hc['auc_b2_norm'])
 ```

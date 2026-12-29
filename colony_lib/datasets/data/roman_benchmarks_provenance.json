@@ -1,0 +1,298 @@
+{
+  "generated_utc": "2026-12-29T15:52:26.983984+00:00",
+  "hlwas_1086": {
+    "program_id": "1086",
+    "title": "CAR-920 Opportunity: HLWAS region target tiling checkout",
+    "pi_name": "Lajoie, Charles-Philippe",
+    "optical_element": "F106",
+    "detector": "WFI01",
+    "start_time": "2026-10-09T05:44:16.186",
+    "l2_key": "roman/public/1086/L2/r0108601001001001001_0001_wfi01_f106_cal.asdf",
+    "l4_key": "roman/public/1086/L4/r0108601001001001001_0001_wfi01_f106_cat.parquet",
+    "total_detections": 5186,
+    "clean_extended_pool": 1154,
+    "exported_galaxies": 600,
+    "ra0_deg": 313.80104966230505,
+    "dec0_deg": -18.83148450194551,
+    "s_region_str": "POLYGON ICRS  313.747919923 -18.761343384 313.726530776 -18.882449594 313.857275370 -18.903409340 313.877863297 -18.782270622",
+    "s_region_poly_arcsec": [
+      [
+        -253.9081,
+        -183.4743
+      ],
+      [
+        191.5778,
+        -258.9294
+      ],
+      [
+        261.727,
+        177.17
+      ],
+      [
+        -181.0289,
+        252.508
+      ]
+    ],
+    "halo_centers_arcsec": [
+      [
+        -84.4264,
+        119.046
+      ],
+      [
+        -91.6481,
+        -139.4639
+      ],
+      [
+        160.0511,
+        -147.4717
+      ],
+      [
+        172.9943,
+        -169.9171
+      ],
+      [
+        41.6262,
+        19.5016
+      ],
+      [
+        7.4909,
+        -16.1369
+      ],
+      [
+        -163.4387,
+        112.0329
+      ],
+      [
+        0.2759,
+        30.7799
+      ],
+      [
+        -69.6295,
+        233.5595
+      ],
+      [
+        98.8607,
+        64.4203
+      ],
+      [
+        -3.1452,
+        47.6064
+      ],
+      [
+        -174.9058,
+        238.9961
+      ],
+      [
+        77.1975,
+        90.1639
+      ],
+      [
+        -119.1063,
+        -93.8293
+      ],
+      [
+        21.7238,
+        -194.8557
+      ],
+      [
+        -29.1724,
+        -62.298
+      ],
+      [
+        84.4571,
+        164.1523
+      ],
+      [
+        175.5442,
+        39.4207
+      ],
+      [
+        116.2353,
+        88.3738
+      ],
+      [
+        131.9946,
+        125.6945
+      ],
+      [
+        -119.4615,
+        -109.5743
+      ],
+      [
+        -175.349,
+        -8.8824
+      ],
+      [
+        107.7129,
+        -118.9256
+      ],
+      [
+        4.6496,
+        197.4241
+      ],
+      [
+        -180.1642,
+        -118.0954
+      ],
+      [
+        -181.5003,
+        2.1715
+      ],
+      [
+        -130.9992,
+        -182.3735
+      ],
+      [
+        173.7216,
+        -178.3984
+      ],
+      [
+        -168.5743,
+        95.0572
+      ],
+      [
+        -63.6048,
+        -57.6067
+      ],
+      [
+        -19.7651,
+        -204.7876
+      ],
+      [
+        -135.2401,
+        -128.2181
+      ],
+      [
+        -183.1538,
+        -131.2932
+      ],
+      [
+        60.572,
+        -194.9154
+      ],
+      [
+        -68.3494,
+        87.2372
+      ]
+    ],
+    "halo_radius_arcsec": 15.0,
+    "border_margin_arcsec": 3.0
+  },
+  "openuniverse_10307": {
+    "source_key": "openuniverse2024/roman/preview/roman_rubin_cats_v1.1.2_faint/galaxy_10307.parquet",
+    "row_group_used": 0,
+    "cosmology": {
+      "H0_km_s_Mpc": 67.36,
+      "Omega_m": 0.3153,
+      "Omega_Lambda": 0.6847
+    },
+    "ra_center_deg": 10.12876357960474,
+    "dec_center_deg": -43.40355756020861,
+    "patch_width_deg": 0.167,
+    "exported_galaxies": 1200,
+    "redshift_min": 0.2093,
+    "redshift_max": 1.9469,
+    "comoving_span_mpc": [
+      3108.47,
+      556.05,
+      2994.69
+    ]
+  },
+  "time_domain_1055": {
+    "program_id": "1055",
+    "title": "CAR-912 Time series of a second crowded field",
+    "optical_element": "F146",
+    "detector": "WFI01",
+    "n_epochs": 320,
+    "first_start_iso": "2026-10-02T03:49:13.842",
+    "last_start_iso": "2026-10-02T11:36:32.529",
+    "total_baseline_s": 28038.69,
+    "median_dt_s": 82.064,
+    "sampling_rate_hz": 0.012186,
+    "coverage_threshold_used": 0.97,
+    "reference_pool_size": 800,
+    "high_coverage_stars": 781,
+    "tracked_stars": [
+      {
+        "column": "star_01",
+        "role": "variable_candidate",
+        "ra_deg": 250.4264418,
+        "dec_deg": 36.33202,
+        "median_flux": 6091.1,
+        "std_rel": 0.01789,
+        "lag1_autocorr": 0.3215,
+        "coverage": 0.9875
+      },
+      {
+        "column": "star_02",
+        "role": "variable_candidate",
+        "ra_deg": 250.373101,
+        "dec_deg": 36.3496948,
+        "median_flux": 8102.3,
+        "std_rel": 0.01423,
+        "lag1_autocorr": 0.2516,
+        "coverage": 0.9875
+      },
+      {
+        "column": "star_03",
+        "role": "variable_candidate",
+        "ra_deg": 250.502054,
+        "dec_deg": 36.374629,
+        "median_flux": 8281.41,
+        "std_rel": 0.01114,
+        "lag1_autocorr": 0.2135,
+        "coverage": 0.9812
+      },
+      {
+        "column": "star_04",
+        "role": "variable_candidate",
+        "ra_deg": 250.4764688,
+        "dec_deg": 36.3726924,
+        "median_flux": 7861.41,
+        "std_rel": 0.01585,
+        "lag1_autocorr": 0.2055,
+        "coverage": 0.9812
+      },
+      {
+        "column": "star_05",
+        "role": "quiet_reference",
+        "ra_deg": 250.401207,
+        "dec_deg": 36.374022,
+        "median_flux": 8112.43,
+        "std_rel": 0.0108,
+        "lag1_autocorr": 0.1074,
+        "coverage": 0.9875
+      },
+      {
+        "column": "star_06",
+        "role": "quiet_reference",
+        "ra_deg": 250.4705356,
+        "dec_deg": 36.3712649,
+        "median_flux": 8018.47,
+        "std_rel": 0.01081,
+        "lag1_autocorr": -0.0402,
+        "coverage": 0.9812
+      },
+      {
+        "column": "star_07",
+        "role": "quiet_reference",
+        "ra_deg": 250.3823465,
+        "dec_deg": 36.2846252,
+        "median_flux": 7124.63,
+        "std_rel": 0.0109,
+        "lag1_autocorr": -0.0002,
+        "coverage": 1.0
+      },
+      {
+        "column": "star_08",
+        "role": "quiet_reference",
+        "ra_deg": 250.475242,
+        "dec_deg": 36.3609868,
+        "median_flux": 8509.72,
+        "std_rel": 0.01096,
+        "lag1_autocorr": 0.0448,
+        "coverage": 0.9812
+      }
+    ]
+  }
+}

@@ -3,10 +3,27 @@ Registry and metadata for canonical empirical datasets in colony_lib.
 Provides external reality benchmarks for the Existential Evolution Colony and Agora.
 """
 
+import json
 import os
 from typing import Dict, Any, List
 
 DATASETS_DIR = os.path.join(os.path.dirname(__file__), "data")
+
+
+def _load_roman_provenance_safe() -> Dict[str, Any]:
+    path = os.path.join(DATASETS_DIR, "roman_benchmarks_provenance.json")
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+_ROMAN_PROV = _load_roman_provenance_safe()
+_HLWAS_PROV = _ROMAN_PROV.get("hlwas_1086", {})
+_TD_PROV = _ROMAN_PROV.get("time_domain_1055", {})
 
 DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
     "solar_sunspots": {
@@ -208,6 +225,80 @@ DATASET_CATALOG: Dict[str, Dict[str, Any]] = {
             "Gray-Scott / Oregonator Reaction-Diffusion Calibration",
             "Takens Embedding & Return Map Bifurcation Analysis",
             "Hopf Bifurcation Normal Form Classification"
+        ]
+    },
+    "roman_cosmic_web": {
+        "name": "roman_cosmic_web",
+        "title": "Nancy Grace Roman WFI HLWAS Extended Galaxy Field (Program 1086, F106) + OpenUniverse2024 3D Truth",
+        "domain": "cosmology",
+        "source": "STScI Roman Public S3 Archive (Program 1086 CAR-920, WFI01 F106) & IRSA OpenUniverse2024 galaxy_10307.parquet",
+        "filename": "roman_cosmic_web.csv",
+        "openuniverse_filename": "roman_openuniverse_truth.csv",
+        "sampling": "Spatial galaxy catalog (600 clean extended galaxies; 1,200 3D OpenUniverse2024 LCDM galaxies)",
+        "sampling_rate": 1.0,
+        "time_range": "In-orbit commissioning epoch (2026-10-09, rotated ~8' x 8' WFI01 chip)",
+        "columns": [
+            "galaxy_rank", "ra_deg", "dec_deg", "x_arcsec", "y_arcsec",
+            "kron_flux", "log10_flux", "kron_abmag", "semimajor_px",
+            "semiminor_px", "ellipticity", "orientation_deg", "local_density_arcmin2"
+        ],
+        "signal_columns": [
+            "x_arcsec", "y_arcsec", "log10_flux", "kron_abmag",
+            "semimajor_px", "ellipticity", "local_density_arcmin2"
+        ],
+        "primary_signal": "local_density_arcmin2",
+        "canonical_topology": "roman-hlwas",
+        "topology_source": "Symmetric k-NN (k=8) graph on hygiene-masked HLWAS 1086 extended galaxies (roman_cosmic_web_topology)",
+        "s_region_poly_arcsec": _HLWAS_PROV.get("s_region_poly_arcsec", []),
+        "halo_centers_arcsec": _HLWAS_PROV.get("halo_centers_arcsec", []),
+        "halo_radius_arcsec": float(_HLWAS_PROV.get("halo_radius_arcsec", 15.0)),
+        "border_margin_arcsec": float(_HLWAS_PROV.get("border_margin_arcsec", 3.0)),
+        "physical_system": "Large-Scale Galaxy Distribution & Weak-Lensing Morphology Field",
+        "description": (
+            "Hygiene-masked Nancy Grace Roman WFI commissioning Level 4 catalog (Program 1086 CAR-920, F106, WFI01): "
+            "600 brightest extended galaxies after excising image_flags != 0, rotated s_region 3\" border, and 35 "
+            "bright-star diffraction/deblending halos (r=15\"). Companion 3D comoving LCDM truth catalog available via "
+            "load_roman_cosmic_web(source='openuniverse_lcdm_3d'). "
+            "RED-TEAM RULE: always compare Betti-0 and Laplacian lambda_1 against sample_roman_footprint_null(..., kind='masked_poisson') "
+            "or 'openuniverse_lcdm', never naive axis-aligned bounding boxes."
+        ),
+        "recommended_probes": [
+            "Betti-0 Persistent Homology vs s_region + Halo-Masked Poisson & OpenUniverse2024 Nulls",
+            "Normalized Graph-Laplacian Spectral Gap (lambda_1) & Community Detection",
+            "Ellipticity / Weak-Lensing Shape Distribution & Local Density Correlations",
+            "3D Comoving Cosmic-Web Topology (source='openuniverse_lcdm_3d')"
+        ]
+    },
+    "roman_time_domain": {
+        "name": "roman_time_domain",
+        "title": "Nancy Grace Roman WFI Crowded-Field Differential Light Curves (Program 1055, F146)",
+        "domain": "astrophysics",
+        "source": "STScI Roman Public S3 Archive (Program 1055 CAR-912, WFI01 F146 multi-epoch L4 Parquet)",
+        "filename": "roman_time_domain.csv",
+        "sampling": f"Multi-epoch IR differential photometry (median dt ~ {_TD_PROV.get('median_dt_s', 66.4):.1f}s)",
+        "sampling_rate": float(_TD_PROV.get("sampling_rate_hz", 0.015)),
+        "time_range": f"{_TD_PROV.get('n_epochs', 320)} real in-orbit F146 exposures (WFI01)",
+        "columns": [
+            "epoch_idx", "time_s", "star_01", "star_02", "star_03", "star_04",
+            "star_05", "star_06", "star_07", "star_08", "ensemble_common_mode"
+        ],
+        "signal_columns": [
+            "star_01", "star_02", "star_03", "star_04",
+            "star_05", "star_06", "star_07", "star_08"
+        ],
+        "primary_signal": "star_01",
+        "physical_system": "Crowded Near-IR Stellar Photometry & Time-Domain Variability",
+        "description": (
+            "Real multi-epoch Nancy Grace Roman WFI F146 differential light curves from commissioning Program 1055 "
+            "(CAR-912: Time series of a second crowded field). Eight clean cross-matched stars (star_01..star_04 highest "
+            "lag-1 autocorrelation variable candidates, star_05..star_08 quiet references) normalized by the frame-wise "
+            "ensemble common-mode flux. Pair with generate_roman_time_domain_surrogates(..., kind='iaaft') for matched-RR RQA."
+        ),
+        "recommended_probes": [
+            "Takens Phase-Space Embedding & Matched-RR Recurrence Quantification (RQA)",
+            "IAAFT & Phase-Randomized Surrogate Hypothesis Testing",
+            "Autocorrelation Decay & Variability vs Reference Noise-Floor Benchmarking",
+            "Multi-Star Cross-Correlation & Residual Common-Mode Auditing"
         ]
     }
 }

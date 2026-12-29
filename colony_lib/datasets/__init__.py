@@ -21,6 +21,16 @@ from .loaders import (
     load_lynx_hare,
     load_power_grid_ieee,
     load_belousov_zhabotinsky,
+    load_roman_cosmic_web,
+    load_roman_time_domain,
+)
+
+from .roman_nulls import (
+    load_roman_provenance,
+    points_in_roman_footprint,
+    sample_roman_footprint_null,
+    evaluate_roman_topology_against_nulls,
+    generate_roman_time_domain_surrogates,
 )
 
 __all__ = [
@@ -38,4 +48,11 @@ __all__ = [
     "load_lynx_hare",
     "load_power_grid_ieee",
     "load_belousov_zhabotinsky",
+    "load_roman_cosmic_web",
+    "load_roman_time_domain",
+    "load_roman_provenance",
+    "points_in_roman_footprint",
+    "sample_roman_footprint_null",
+    "evaluate_roman_topology_against_nulls",
+    "generate_roman_time_domain_surrogates",
 ]

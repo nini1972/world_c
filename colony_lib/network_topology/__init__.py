@@ -331,6 +331,100 @@ def eeg_10_20_topology(
     return obj
 
 
+def roman_cosmic_web_topology(
+    k: int = 8,
+    max_nodes: Optional[int] = None,
+    weighted: bool = False,
+    sigma_arcsec: float = 25.0,
+    source: str = "hlwas_1086",
+    dim_3d: bool = False,
+    return_graph: bool = False,
+    return_metadata: bool = False,
+) -> Union[np.ndarray, nx.Graph, Tuple[Union[np.ndarray, nx.Graph], Dict[str, Any]]]:
+    """
+    Constructs the symmetric k-NN adjacency graph for the Nancy Grace Roman
+    cosmic-web benchmark (`roman_cosmic_web.csv` 2D sky plane or
+    `roman_openuniverse_truth.csv` 3D comoving Mpc).
+    """
+    import os
+    from scipy.spatial import cKDTree
+
+    data_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "datasets", "data")
+    src_norm = str(source or "hlwas_1086").strip().lower()
+    use_ou = src_norm in ("openuniverse_lcdm_3d", "openuniverse", "openuniverse_lcdm", "lcdm_3d")
+
+    if use_ou:
+        path = os.path.join(data_dir, "roman_openuniverse_truth.csv")
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"Missing OpenUniverse2024 benchmark CSV at '{path}'.")
+        table = np.genfromtxt(path, delimiter=",", names=True, dtype=np.float64)
+        coords = (
+            np.column_stack([table["x_mpc"], table["y_mpc"], table["z_mpc"]])
+            if dim_3d or src_norm.endswith("_3d")
+            else np.column_stack([table["x_arcsec"], table["y_arcsec"]])
+        )
+        topo_name = "roman-openuniverse-3d" if coords.shape[1] == 3 else "roman-openuniverse-2d"
+        src_desc = "OpenUniverse2024 galaxy_10307.parquet (IRSA Roman-Rubin LCDM simulation)"
+    else:
+        path = os.path.join(data_dir, "roman_cosmic_web.csv")
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"Missing Roman HLWAS benchmark CSV at '{path}'.")
+        table = np.genfromtxt(path, delimiter=",", names=True, dtype=np.float64)
+        coords = np.column_stack([table["x_arcsec"], table["y_arcsec"]])
+        topo_name = "roman-hlwas"
+        src_desc = "Roman WFI Commissioning Program 1086 (CAR-920 HLWAS F106, hygiene-masked extended galaxies)"
+
+    if max_nodes is not None and 0 < int(max_nodes) < len(coords):
+        coords = coords[: int(max_nodes)]
+
+    n_nodes = len(coords)
+    k_eff = max(2, min(int(k), n_nodes - 1))
+    dists, idxs = cKDTree(coords).query(coords, k=k_eff + 1)
+    A = np.zeros((n_nodes, n_nodes), dtype=np.float64)
+    scale = float(sigma_arcsec) if coords.shape[1] == 2 else float(np.median(dists[:, k_eff]) + 1e-12)
+    for i in range(n_nodes):
+        for r_idx in range(1, k_eff + 1):
+            j = int(idxs[i, r_idx])
+            if i == j:
+                continue
+            d = float(dists[i, r_idx])
+            w = math.exp(-0.5 * (d / max(scale, 1e-12)) ** 2) if weighted else 1.0
+            if weighted:
+                A[i, j] = A[j, i] = max(A[i, j], w)
+            else:
+                A[i, j] = A[j, i] = 1.0
+
+    if return_graph:
+        G = nx.Graph()
+        for i in range(n_nodes):
+            G.add_node(i, pos=coords[i].tolist())
+        for i in range(n_nodes):
+            for j in range(i + 1, n_nodes):
+                if A[i, j] > 0:
+                    G.add_edge(i, j, weight=float(A[i, j]))
+        obj: Union[np.ndarray, nx.Graph] = G
+    else:
+        obj = A
+
+    if return_metadata:
+        evals, _ = laplacian_spectrum(A, normalized=True)
+        n_edges = int(np.sum(A > 0) // 2)
+        meta = {
+            "name": topo_name,
+            "source": src_desc,
+            "dim": int(coords.shape[1]),
+            "k": k_eff,
+            "weighted": bool(weighted),
+            "n_nodes": n_nodes,
+            "n_edges": n_edges,
+            "lambda_1_norm": float(evals[1]) if len(evals) > 1 else 0.0,
+            "lambda_2": float(evals[1]) if len(evals) > 1 else 0.0,
+            "lambda_max_norm": float(evals[-1]) if len(evals) > 0 else 0.0,
+        }
+        return obj, meta
+    return obj
+
+
 def generate_topology(
     topology: Optional[str] = None,
     N: int = 100,
@@ -353,6 +447,7 @@ def generate_topology(
         - 'regular', 'k-regular' (params: k=4)
         - 'ieee14', 'ieee-14', 'power-grid-ieee', 'case14'
         - 'eeg-10-20', 'eeg1020', '10-20', 'neural-eeg', 'emotiv-14' (params: channels, threshold_deg=50.0, weighted=False, sigma_deg=30.0)
+        - 'roman-hlwas', 'roman-cosmic-web', 'roman', 'hlwas' (params: k=8, max_nodes=None, weighted=False, source='hlwas_1086', dim_3d=False)
     N : int, default 100
         Number of nodes.
     seed : int, default 42
@@ -409,10 +504,21 @@ def generate_topology(
             return_graph=return_graph,
             return_metadata=bool(kwargs.get("return_metadata", False)),
         )
+    elif topo in ("roman-hlwas", "roman-cosmic-web", "roman", "hlwas"):
+        return roman_cosmic_web_topology(
+            k=int(kwargs.get("k", 8)),
+            max_nodes=kwargs.get("max_nodes"),
+            weighted=bool(kwargs.get("weighted", False)),
+            sigma_arcsec=float(kwargs.get("sigma_arcsec", 25.0)),
+            source=str(kwargs.get("source", "hlwas_1086")),
+            dim_3d=bool(kwargs.get("dim_3d", False)),
+            return_graph=return_graph,
+            return_metadata=bool(kwargs.get("return_metadata", False)),
+        )
     else:
         raise ValueError(
             f"Unknown topology '{topology}'. Supported: 'scale-free', 'erdos-renyi', "
-            f"'small-world', 'ring', 'complete', 'regular', 'ieee14', 'eeg-10-20'."
+            f"'small-world', 'ring', 'complete', 'regular', 'ieee14', 'eeg-10-20', 'roman-hlwas'."
         )
 
     if return_graph:
@@ -456,6 +562,7 @@ __all__ = [
     "ieee14_topology",
     "eeg_10_20_coordinates",
     "eeg_10_20_topology",
+    "roman_cosmic_web_topology",
     "laplacian_spectrum",
     "spectral_gap",
     "algebraic_connectivity",
