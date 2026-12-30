@@ -712,6 +712,31 @@ def test_kuramoto_initial_phases_and_stability_warning():
     assert any("stability number S" in str(w.message) for w in w_ens)
 
 
+def test_generate_topology_positional_networkx_compat():
+    import networkx as nx
+    from colony_lib.network_topology import generate_topology
+
+    # 5-arg NetworkX-style WS call
+    A1 = generate_topology("watts_strogatz", 40, 4, 0.2, 123)
+    A2 = generate_topology("watts_strogatz", 40, 4, 0.2, 123)
+    A3 = generate_topology("watts_strogatz", 40, 4, 0.2, 999)
+    assert isinstance(A1, np.ndarray) and A1.shape == (40, 40)
+    assert np.array_equal(A1, A2)
+    assert not np.array_equal(A1, A3)
+
+    # 4-arg WS call must return ndarray, NOT nx.Graph
+    A4 = generate_topology("watts_strogatz", 40, 4, 0.2)
+    assert isinstance(A4, np.ndarray) and A4.shape == (40, 40)
+
+    # ER positional (topology, N, p, seed)
+    A_er = generate_topology("erdos_renyi", 30, 0.2, 7)
+    assert isinstance(A_er, np.ndarray) and A_er.shape == (30, 30)
+
+    # Legacy (topology, N, seed, return_graph=bool)
+    G_ba = generate_topology("scale-free", 30, 42, True)
+    assert isinstance(G_ba, nx.Graph) and G_ba.number_of_nodes() == 30
+
+
 
 
 

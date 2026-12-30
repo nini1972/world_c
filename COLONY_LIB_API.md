@@ -256,7 +256,7 @@
 - **`def assortativity(adjacency_matrix: ndarray | nx.Graph) -> float`**
   - *Summary:* Computes the degree assortativity coefficient r of the network.
   - *Returns / Behavior:* `float` (returns `0.0` instead of `NaN` on regular/edgeless graphs)
-- **`def generate_topology(topology: str | None = None, N: int = 100, seed: int = 42, return_graph: bool = False, **kwargs: Any) -> ndarray | nx.Graph`**
+- **`def generate_topology(topology: str | None = None, N: int = 100, *args: Any, **kwargs: Any) -> ndarray | nx.Graph`**
   - *Summary:* Generates canonical complex network topologies for bifurcation and epidemic experiments.
   - *Returns / Behavior:* 2D `float64` adjacency `ndarray (N, N)` by default (`return_graph=True` -> `nx.Graph`; accepts `kind=`/`topology_type=`/`name=`/`graph_type=` aliases for `topology`). Topologies: `'ring'`/`'cycle'`, `'small-world'`/`'watts-strogatz'`, `'scale-free'`/`'barabasi-albert'`, `'erdos-renyi'`/`'random'`, `'regular'`/`'k-regular'`, `'complete'`/`'all-to-all'`, `'ieee14'` (MATPOWER case14 20-branch), `'eeg-10-20'` (14-ch 10-20 geodesic), `'roman-hlwas'` (symmetric k-NN galaxy graph)
 - **`def spectral_fingerprint(adjacency_matrix: ndarray | nx.Graph) -> Dict[str, float]`**

@@ -384,3 +384,12 @@ def test_find_misused_stage_tracker_catches_dead_import_and_end_only_save():
     )
     assert find_misused_stage_tracker(proper, stage_name="demo_stage") is None
     assert find_misused_stage_tracker("for a in range(3):\n    for b in range(3):\n        pass\n") is None
+
+
+def test_find_unresolved_attributes_flags_cvxpy():
+    for src in ("import cvxpy as cp\n", "from cvxpy import Variable\n"):
+        findings = find_unresolved_attributes(src)
+        assert len(findings) == 1
+        assert findings[0]["missing"] == "cvxpy"
+        msg = format_unresolved_attributes(findings)
+        assert "scipy.optimize.linprog" in msg and "scipy.optimize.milp" in msg

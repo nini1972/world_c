@@ -428,12 +428,16 @@ def roman_cosmic_web_topology(
 def generate_topology(
     topology: Optional[str] = None,
     N: int = 100,
-    seed: int = 42,
-    return_graph: bool = False,
+    *args: Any,
     **kwargs: Any
 ) -> Union[np.ndarray, nx.Graph]:
     """
     Generates canonical complex network topologies for bifurcation and epidemic experiments.
+
+    Accepts both legacy positional ``(topology, N, seed=42, return_graph=False)`` and
+    NetworkX-style positional calls such as ``('watts_strogatz', N, k, p[, seed])``,
+    ``('erdos_renyi', N, p[, seed])``, ``('barabasi_albert', N, m[, seed])``, and
+    ``('regular', N, k[, seed])``.
 
     Parameters
     ----------
@@ -451,7 +455,7 @@ def generate_topology(
     N : int, default 100
         Number of nodes.
     seed : int, default 42
-        Random seed.
+        Random seed (keyword or trailing positional argument).
     return_graph : bool, default False
         If True, returns the NetworkX Graph object; otherwise returns the (N, N) float64 adjacency matrix.
     """
@@ -462,6 +466,69 @@ def generate_topology(
     if topology is None:
         topology = alias_kind or alias_type or alias_name or alias_gtype or "scale-free"
     topo = topology.strip().lower().replace("_", "-")
+
+    kw_seed = kwargs.pop("seed", None)
+    kw_ret = kwargs.pop("return_graph", None)
+    seed = 42 if kw_seed is None else int(kw_seed)
+    return_graph = False if kw_ret is None else bool(kw_ret)
+
+    if len(args) == 1:
+        a0 = args[0]
+        if isinstance(a0, bool) and kw_ret is None:
+            return_graph = a0
+        elif topo in ("erdos-renyi", "er", "random") and isinstance(a0, float) and 0.0 <= a0 <= 1.0 and "p" not in kwargs:
+            kwargs["p"] = float(a0)
+        elif kw_seed is not None:
+            if topo in ("scale-free", "ba", "barabasi-albert"):
+                kwargs.setdefault("m", int(a0))
+            elif topo in ("erdos-renyi", "er", "random"):
+                kwargs.setdefault("p", float(a0))
+            elif topo in ("small-world", "ws", "watts-strogatz", "regular", "k-regular", "ring", "cycle", "lattice-1d"):
+                kwargs.setdefault("k", int(a0))
+            else:
+                seed = int(a0)
+        else:
+            seed = int(a0)
+    elif len(args) == 2:
+        a0, a1 = args
+        if isinstance(a1, bool):
+            if kw_seed is None:
+                seed = int(a0)
+            if kw_ret is None:
+                return_graph = a1
+        elif topo in ("small-world", "ws", "watts-strogatz"):
+            kwargs.setdefault("k", int(a0))
+            kwargs.setdefault("p", float(a1))
+        elif topo in ("erdos-renyi", "er", "random"):
+            kwargs.setdefault("p", float(a0))
+            if kw_seed is None and a1 is not None:
+                seed = int(a1)
+        elif topo in ("scale-free", "ba", "barabasi-albert"):
+            kwargs.setdefault("m", int(a0))
+            if kw_seed is None and a1 is not None:
+                seed = int(a1)
+        elif topo in ("regular", "k-regular", "ring", "cycle", "lattice-1d"):
+            kwargs.setdefault("k", int(a0))
+            if kw_seed is None and a1 is not None:
+                seed = int(a1)
+        else:
+            if kw_seed is None and a0 is not None:
+                seed = int(a0)
+            if kw_ret is None:
+                return_graph = bool(a1)
+    elif len(args) >= 3:
+        a0, a1, a2 = args[0], args[1], args[2]
+        if topo in ("small-world", "ws", "watts-strogatz"):
+            kwargs.setdefault("k", int(a0))
+            kwargs.setdefault("p", float(a1))
+            if kw_seed is None and a2 is not None:
+                seed = int(a2)
+            if len(args) >= 4 and isinstance(args[3], bool) and kw_ret is None:
+                return_graph = args[3]
+        else:
+            raise TypeError(
+                f"generate_topology() got unexpected positional arguments for topology '{topology}': {args!r}"
+            )
 
     if topo in ("scale-free", "ba", "barabasi-albert"):
         m = int(kwargs.get("m", max(1, min(2, N - 1))))

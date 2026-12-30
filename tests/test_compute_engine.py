@@ -146,3 +146,22 @@ with open("missing_dir/sub/data.txt", "w") as f:
     assert "FileNotFoundError" in result.error_message
     assert "missing_dir/sub/data.txt" in result.error_message
     assert "os.makedirs" in result.error_message
+
+
+def test_compact_oversized_tabular_file_converts_numeric_csv(tmp_path):
+    import numpy as np
+    from compute_engine.dispatcher import compact_oversized_tabular_file
+
+    csv_path = tmp_path / "dense_series.csv"
+    rng = np.random.default_rng(7)
+    arr = rng.normal(size=(40_000, 3))
+    np.savetxt(csv_path, arr, delimiter=",")
+    orig_size = csv_path.stat().st_size
+    assert orig_size > 1_000_000
+
+    out_path = compact_oversized_tabular_file(str(csv_path), threshold_bytes=500_000)
+    assert out_path.endswith(".npz")
+    assert not csv_path.exists()
+    assert os.path.getsize(out_path) < orig_size
+    with np.load(out_path) as data:
+        assert np.allclose(data["data"], arr, rtol=1e-12, atol=1e-12)

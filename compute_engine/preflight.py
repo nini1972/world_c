@@ -33,6 +33,13 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 CHECKED_MODULES: Tuple[str, ...] = ("networkx", "numpy", "scipy", "colony_lib")
 
+UNINSTALLED_PACKAGES_HINTS: Dict[str, str] = {
+    "cvxpy": (
+        "cvxpy is not installed on World C. Formulate LP / MILP / min-cut optimization with "
+        "scipy.optimize.linprog, scipy.optimize.milp, or networkx.minimum_cut / maximum_flow."
+    ),
+}
+
 # Curated hints for API names agents repeatedly hallucinate.
 KNOWN_HINTS: Dict[str, str] = {
     "triangular_swap": (
@@ -109,6 +116,8 @@ def _resolve_child(obj: Any, module_path: str, attr: str) -> Tuple[bool, Any, st
 
 
 def _hint_for(missing: str, parent: Any) -> str:
+    if missing in UNINSTALLED_PACKAGES_HINTS:
+        return UNINSTALLED_PACKAGES_HINTS[missing]
     if missing in KNOWN_HINTS:
         return KNOWN_HINTS[missing]
     try:
@@ -162,14 +171,22 @@ def find_unresolved_attributes(
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
-                if _root_of(a.name) not in allowed:
+                root_pkg = _root_of(a.name)
+                if root_pkg in UNINSTALLED_PACKAGES_HINTS:
+                    _record(node.lineno, f"import {a.name}", root_pkg, None)
+                    continue
+                if root_pkg not in allowed:
                     continue
                 if a.asname:
                     aliases[a.asname] = a.name
                 else:
-                    aliases[_root_of(a.name)] = _root_of(a.name)
+                    aliases[root_pkg] = root_pkg
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            if _root_of(node.module) not in allowed:
+            root_pkg = _root_of(node.module)
+            if root_pkg in UNINSTALLED_PACKAGES_HINTS:
+                _record(node.lineno, f"from {node.module} import ...", root_pkg, None)
+                continue
+            if root_pkg not in allowed:
                 continue
             mod = _try_import(node.module)
             if mod is None:
@@ -193,6 +210,7 @@ def find_unresolved_attributes(
             aliases.pop(name, None)
 
     if not aliases:
+        findings.sort(key=lambda f: (f["lineno"], f["expr"]))
         return findings
 
     for node in ast.walk(tree):

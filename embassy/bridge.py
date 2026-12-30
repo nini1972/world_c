@@ -16,7 +16,12 @@ import json
 import argparse
 from typing import Dict, Any, List, Optional
 from compute_engine.job_spec import JobSpec, JobStatus, JobResult
-from compute_engine.dispatcher import ComputeDispatcher, compact_oversized_json_file
+from compute_engine.dispatcher import (
+    ComputeDispatcher,
+    MAX_RAW_TABULAR_ARTIFACT_BYTES,
+    compact_oversized_json_file,
+    compact_oversized_tabular_file,
+)
 
 LARGE_TEXT_ARTIFACT_BYTES = 250_000
 
@@ -292,9 +297,18 @@ class EmbassyBridge:
             return
             
         job_dir = os.path.join(self.world_c_root, "jobs", job_id)
+        updated_artifacts = []
         for art in result.artifacts_generated:
+            art_path = os.path.join(job_dir, art)
             if art.endswith(".json"):
-                compact_oversized_json_file(os.path.join(job_dir, art), threshold_bytes=LARGE_TEXT_ARTIFACT_BYTES)
+                compact_oversized_json_file(art_path, threshold_bytes=LARGE_TEXT_ARTIFACT_BYTES)
+                updated_artifacts.append(art)
+            elif art.lower().endswith((".csv", ".tsv", ".txt", ".dat")) and os.path.isfile(art_path):
+                new_path = compact_oversized_tabular_file(art_path, threshold_bytes=MAX_RAW_TABULAR_ARTIFACT_BYTES)
+                updated_artifacts.append(os.path.relpath(new_path, job_dir))
+            else:
+                updated_artifacts.append(art)
+        result.artifacts_generated = updated_artifacts
         shared_destinations = []
         workspace_destinations = []
 

@@ -6,6 +6,7 @@ Executes JobSpecs in dedicated workspaces, captures logs, monitors status, and s
 import os
 import re
 import sys
+import gzip
 import json
 import time
 import shutil
@@ -16,6 +17,92 @@ from .job_spec import JobSpec, JobStatus, JobResult
 
 MAX_STAGE_MIRROR_TEXT_BYTES = 250_000
 MAX_COMPACTABLE_JSON_BYTES = 50_000_000
+MAX_RAW_TABULAR_ARTIFACT_BYTES = 5_000_000
+MAX_COMPACTABLE_TABULAR_BYTES = 200_000_000
+
+
+def compact_oversized_tabular_file(
+    file_path: str,
+    threshold_bytes: int = MAX_RAW_TABULAR_ARTIFACT_BYTES,
+) -> str:
+    """
+    Compresses oversized raw tabular text artifacts (``.csv``, ``.tsv``, ``.txt``, ``.dat``)
+    exceeding ``threshold_bytes`` so dense simulation outputs do not bloat git repositories.
+
+    Purely numeric tables are losslessly converted to compressed ``<stem>.npz`` (``data`` float64
+    array, plus optional ``columns`` string array when a non-numeric header row is detected).
+    Mixed/non-numeric tables fall back to ``<filename>.gz`` stream compression.
+    Returns the final artifact path (unchanged if below threshold or conversion skipped).
+    """
+    base = os.path.basename(file_path)
+    low = base.lower()
+    if not low.endswith((".csv", ".tsv", ".txt", ".dat")):
+        return file_path
+    try:
+        orig_size = os.path.getsize(file_path)
+        if orig_size <= threshold_bytes or orig_size > MAX_COMPACTABLE_TABULAR_BYTES:
+            return file_path
+    except OSError:
+        return file_path
+
+    stem, _ = os.path.splitext(file_path)
+    npz_path = f"{stem}.npz"
+    delim = "," if low.endswith(".csv") else ("\t" if low.endswith(".tsv") else None)
+
+    try:
+        import numpy as np
+
+        with open(file_path, "r", encoding="utf-8", errors="replace") as fh:
+            first_line = fh.readline().strip()
+
+        has_header = False
+        cols: List[str] = []
+        if first_line:
+            parts = [p.strip() for p in (first_line.split(delim) if delim else first_line.split())]
+            try:
+                [float(p) for p in parts if p != ""]
+            except ValueError:
+                has_header = True
+                cols = parts
+
+        arr = np.loadtxt(
+            file_path,
+            delimiter=delim,
+            skiprows=1 if has_header else 0,
+            dtype=np.float64,
+        )
+        tmp_npz = f"{npz_path}.tmp.npz"
+        save_kwargs: Dict[str, Any] = {"data": arr}
+        if has_header and cols:
+            save_kwargs["columns"] = np.array(cols)
+        np.savez_compressed(tmp_npz, **save_kwargs)
+        if os.path.getsize(tmp_npz) < orig_size:
+            os.replace(tmp_npz, npz_path)
+            os.unlink(file_path)
+            return npz_path
+        if os.path.exists(tmp_npz):
+            os.unlink(tmp_npz)
+    except Exception:
+        pass
+
+    gz_path = f"{file_path}.gz"
+    tmp_gz = f"{gz_path}.tmp"
+    try:
+        with open(file_path, "rb") as src, gzip.open(tmp_gz, "wb", compresslevel=6) as dst:
+            shutil.copyfileobj(src, dst)
+        if os.path.getsize(tmp_gz) < orig_size:
+            os.replace(tmp_gz, gz_path)
+            os.unlink(file_path)
+            return gz_path
+        if os.path.exists(tmp_gz):
+            os.unlink(tmp_gz)
+    except Exception:
+        if os.path.exists(tmp_gz):
+            try:
+                os.unlink(tmp_gz)
+            except OSError:
+                pass
+    return file_path
 
 
 def compact_oversized_json_file(file_path: str, threshold_bytes: int = MAX_STAGE_MIRROR_TEXT_BYTES) -> bool:
@@ -487,6 +574,11 @@ except Exception as err:
                     full_path = os.path.join(root, file)
                     if file.endswith(".json"):
                         compact_oversized_json_file(full_path, threshold_bytes=MAX_STAGE_MIRROR_TEXT_BYTES)
+                    elif file.lower().endswith((".csv", ".tsv", ".txt", ".dat")):
+                        new_path = compact_oversized_tabular_file(full_path, threshold_bytes=MAX_RAW_TABULAR_ARTIFACT_BYTES)
+                        if new_path != full_path:
+                            full_path = new_path
+                            file = os.path.basename(full_path)
                     rel_art = os.path.relpath(full_path, job_dir)
                     if rel_art not in artifacts and os.path.basename(file) not in {os.path.basename(a) for a in artifacts}:
                         artifacts.append(rel_art)
