@@ -737,6 +737,51 @@ def test_generate_topology_positional_networkx_compat():
     assert isinstance(G_ba, nx.Graph) and G_ba.number_of_nodes() == 30
 
 
+def test_kuramoto_auto_substep_prevents_high_S_corruption():
+    import warnings
+    from colony_lib.dynamics.kuramoto import simulate_kuramoto
+
+    N = 16
+    A = np.zeros((N, N), dtype=np.float64)
+    for i in range(N):
+        j = (i + 1) % N
+        A[i, j] = A[j, i] = 1.0
+    omega = np.zeros(N, dtype=np.float64)
+    rng = np.random.default_rng(7)
+    theta0 = rng.normal(0.0, 0.15, size=N)
+    K = 800.0 * N  # K_eff=800, dt=0.02, deg_max=2 -> S=32.0
+
+    with warnings.catch_warnings(record=True) as w_raw:
+        warnings.simplefilter("always")
+        res_raw = simulate_kuramoto(
+            omega=omega,
+            K=K,
+            t_max=1.0,
+            dt=0.02,
+            coupling_matrix=A,
+            theta0=theta0,
+            auto_substep=False,
+        )
+    assert any("stability number S" in str(w.message) for w in w_raw)
+    assert res_raw["substeps"] == 1
+    assert res_raw["steady_mean_r"] < 0.85
+
+    with warnings.catch_warnings(record=True) as w_safe:
+        warnings.simplefilter("always")
+        res_safe = simulate_kuramoto(
+            omega=omega,
+            K=K,
+            t_max=1.0,
+            dt=0.02,
+            coupling_matrix=A,
+            theta0=theta0,
+        )
+    assert any("stability number S" in str(w.message) for w in w_safe)
+    assert res_safe["substeps"] >= 64
+    assert len(res_safe["r_series"]) == len(res_raw["r_series"])
+    assert res_safe["steady_mean_r"] > 0.995
+
+
 
 
 
